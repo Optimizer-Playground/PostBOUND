@@ -8,7 +8,6 @@ API
     qal
     parser
     transform
-    relalg
     db/index
     opt/index
     workloads

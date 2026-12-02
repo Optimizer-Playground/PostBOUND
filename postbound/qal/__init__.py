@@ -4,8 +4,7 @@ This module provides two core functionalities: representing SQL queries via a co
 transforming SQL queries into a (formatted) textual representation.
 The QAL is closely related to the following "sibling" modules: The `db` module provides means to execute SQL queries on
 a physical database. The `parser` is used to translate text strings into QAL representations. The `transform` module
-contains utilities to modify existing queries. Lastly, the `relalg` module offers a simple model of relational algebra
-and enables translation of SQL queries into algebraic expressions.
+contains utilities to modify existing queries.
 
 From a high level, the QAL is structured around 3 fundamental concepts: Expressions, clauses, and queries.
 At the core of the QAL are SQL expressions. Expressions are used to construct predicates or clauses. Predicates are

@@ -14,7 +14,7 @@ At a high level, PostBOUND has the following goals and features:
   as the cardinality estimator or the join order optimization. Researchers can focus precisely on the parts that they are
   studying and use _reasonable_ defaults for the rest. See [🧑‍🏫 Example](#-example) for how this looks in practice.
 - 🧰 **No boilerplate:** to ease the implementation of the optimizers, PostBOUND provides a large toolbox of
-  support functionality, such as query parsing, join graph construction, relational algebra or database statistics.
+  support functionality, such as query parsing, join graph construction, or database statistics.
 - 📊 **Transparent benchmarks:** once a new optimizer prototype is completed, the benchmarking tools allow to compare this
   prototype against other optimization strategies in a transparent and reproducible way. As a core design principle,
   PostBOUND executes queries on an actual database system such as PostgreSQL, or DuckDB, rather than research systems or

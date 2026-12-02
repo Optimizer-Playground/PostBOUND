@@ -271,16 +271,3 @@ If, at some point in the future, PostBOUND has proper support for DML or DDL que
 by separate query classes similar to the :class:`~postbound.qal.SetQuery`. To make clear that API functions can work with
 queries beyond plain ``SELECT``, we use the :class:`~postbound.qal.SqlStatement`. If you only want
 ``SELECT`` queries but are fine with set operations, use :class:`~postbound.SqlQuery`.
-
-
-Relational algebra
-------------------
-
-PostBOUND also provides a simple version of relational algebra. Check out the :mod:`postbound.relalg` module for more
-details. In short, use :func:`~postbound.relalg.parse_relalg` to convert an :class:`~postbound.SqlQuery` to an
-equivalent tree of :class:`~postbound.relalg.RelNode` instances.
-
-.. note::
-
-    The relational algebra is currently not integrated with the optimization pipelines. Instead, you can use it
-    internally within the different optimization stages when calculating the query plan.

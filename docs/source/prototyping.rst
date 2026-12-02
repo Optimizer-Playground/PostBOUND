@@ -142,8 +142,7 @@ valid execution plan for the given query. This plan can be computed all at once,
 intermediate plans.
 
 Currently, plan enumeration has no explicit support for logical preprocessing of the query, such as transformations in
-relational algebra. However, the enumerator is free to process the query before it starts generating plans. For example,
-it can interact with the :mod:`~postbound.relalg` module for relational algebra support.
+relational algebra. However, the enumerator is free to process the query before it starts generating plans.
 
 Since implementing an entire plan enumerator is a complex undertaking, we do not show a full example here. Instead, you
 can check out the implementation of the :class:`~postbound.opt.DynamicProgrammingEnumerator` for a textbook-style

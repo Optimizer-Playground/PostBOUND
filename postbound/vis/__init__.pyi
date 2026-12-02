@@ -11,7 +11,6 @@ from .optimizer import (
     plot_analyze_plan,
     plot_join_tree,
     plot_query_plan,
-    plot_relalg,
     setup_annotations,
 )
 from .plots import make_facetted_grid_plot, make_grid_plot
@@ -32,7 +31,6 @@ __all__ = [
     "plot_graph",
     "plot_join_tree",
     "plot_query_plan",
-    "plot_relalg",
     "plot_tree",
     "setup_annotations",
 ]

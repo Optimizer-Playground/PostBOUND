@@ -120,7 +120,6 @@ anywhere.
   tables; the second, schema-dependent binding phase needs a DB connection and is controlled by the module-level
   `auto_bind_columns` flag.
 - `postbound/transform.py` — the only sanctioned way to "modify" a query: functions that build new query objects.
-- `postbound/relalg.py` — relational-algebra view (`RelNode` trees/DAGs) converted from a parsed query.
 - `postbound/qal/_formatter.py` — pretty-printing back to SQL.
 
 ### Everything else
@@ -148,7 +147,7 @@ use `lazy_loader.attach_stub`, so the real export list lives in the adjacent `__
 invisible until it is added to both the `.pyi` stub's imports and its `__all__`.** For `qal`, exports go through the
 explicit imports in `qal/__init__.py`.
 
-**Immutability + precomputed hashes.** qal, `relalg`, and plan objects are immutable data objects that use `__slots__`
+**Immutability + precomputed hashes.** qal and plan objects are immutable data objects that use `__slots__`
 and compute `self._hash_val` in `__init__`, returning it from `__hash__`. Preserve this pattern — the optimizer hot
 loops depend on it. Never mutate a qal object; construct a new one (see `transform`).
 
@@ -160,7 +159,7 @@ method that overrides nothing fails with `invalid-explicit-override`), so a miss
 become a new, never-called method. `__init__` and `__new__` are exempt.
 
 **Visitors.** Traversal goes through `accept_visitor` and the `SqlExpressionVisitor` / `PredicateVisitor` /
-`ClauseVisitor` / `RelNodeVisitor` hierarchies rather than isinstance chains.
+`ClauseVisitor` hierarchies rather than isinstance chains.
 
 **Serialization.** Objects expose `__json__()` and are dumped with `util.jsonize.to_json`. Optimization stages
 additionally implement `describe() -> jsondict` so benchmark output records the exact configuration used.

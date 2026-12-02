@@ -28,7 +28,6 @@ Package                         Description
 :mod:`~postbound.qal`           Home of the query abstraction used throughout PostBOUND. See :doc:`qal` for details.
 :mod:`~postbound.parser`        Contains our SQL parser
 :mod:`~postbound.transform`     Collects different utilities to modify SQL queries
-:mod:`~postbound.relalg`        Provides a simple relational algebra implementation to represent SQL queries.
 :mod:`~postbound.db`            Contains all parts of PostBOUND that concern database interaction. See :doc:`databases` for details.
 :mod:`~postbound.postgres`      Implements the database backend for PostgreSQL.
 :mod:`~postbound.duckdb`        Implements the database backend for DuckDB.

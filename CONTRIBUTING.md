@@ -135,7 +135,7 @@ These are load-bearing; see `CLAUDE.md` for the longer version.
 - **Private modules, public packages.** Implementation lives in underscore-prefixed modules; the public
   surface is assembled in `__init__.py` / `__init__.pyi`. A new public symbol is invisible until it is
   added to both the stub's imports and its `__all__`.
-- **Immutability.** qal, `relalg` and plan objects are immutable, use `__slots__`, and precompute
+- **Immutability.** qal and plan objects are immutable, use `__slots__`, and precompute
   `self._hash_val`. Never mutate a qal object — construct a new one via `postbound/transform.py`.
 - **Visitors.** Traverse via `accept_visitor` and the visitor hierarchies rather than isinstance chains.
 - **CHANGELOG.md** is maintained by hand per release. Deprecations are announced there together with the

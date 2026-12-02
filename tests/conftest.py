@@ -220,8 +220,8 @@ def isolated_database_pool() -> Iterator[None]:
     """Prevents `DatabasePool` state from leaking between tests.
 
     The pool is a process-global that nothing resets, so a database registered by one test module stays
-    visible to every later one. That is not hypothetical: it currently makes `parser.parse_query` bind columns
-    against an arbitrary leaked database in ``test_relalg``, which warns and can silently produce wrong parses.
+    visible to every later one. That is not hypothetical: it previously made `parser.parse_query` bind columns
+    against an arbitrary leaked database, which warns and can silently produce wrong parses.
 
     The pool contents are snapshotted before each test and restored afterwards, so a test that registers a
     database cannot affect its neighbours regardless of how it terminates.

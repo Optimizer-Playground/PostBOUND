@@ -237,7 +237,7 @@ What **not** to test:
 
 Pick every category that applies to the module.
 
-### 5.1 qal, relalg and other immutable value objects
+### 5.1 qal and other immutable value objects
 
 - Build inputs through the parser (§3 step 4). The parser is the normal, correct way to construct qal; there is no
   "external shape" risk.

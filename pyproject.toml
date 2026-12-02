@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "PostBOUND"
-version = "0.23.6"
+version = "0.24.0.dev0"
 authors = [{ name = "Rico Bergmann", email = "rico.bergmann1@tu-dresden.de" }]
 description = "PostBOUND is a research framework to prototype and benchmark database query optimizers"
 readme = "README.md"
@@ -124,18 +124,6 @@ missing-override-decorator = "error"
 # The overrides below silence rule families in specific files rather than excluding the files.
 # `unresolved-import` and `unresolved-attribute` are deliberately left enforced everywhere,
 # because those are the diagnostics that catch modules going stale after a refactoring.
-
-# relalg.py: RelNode.mutate() is declared to return RelNode but every subclass narrows the
-# return type to itself, which is not expressible without making RelNode generic in Self.
-# TODO: revisit once RelNode is parameterised, then drop this override.
-[[tool.ty.overrides]]
-include = ["postbound/relalg.py"]
-[tool.ty.overrides.rules]
-invalid-method-override = "ignore"
-invalid-return-type = "ignore"
-invalid-argument-type = "ignore"
-invalid-assignment = "ignore"
-unsupported-operator = "ignore"
 
 # vis/: thin wrappers over graphviz, matplotlib and seaborn, whose stubs are much stricter
 # than the runtime APIs actually are.

@@ -463,7 +463,7 @@ def test_fake_db_fixture_registers_current_database(fake_db: FakeDatabase) -> No
 def test_pool_is_clean_between_tests() -> None:
     """The previous test registered a database; it must not still be visible here.
 
-    Pool leakage is not hypothetical -- it previously made `test_relalg` bind columns against whichever
+    Pool leakage is not hypothetical -- it previously made the parser bind columns against whichever
     database an earlier module happened to leave behind.
     """
     from postbound.db import DatabasePool

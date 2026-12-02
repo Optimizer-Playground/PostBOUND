@@ -12,34 +12,23 @@ The [history](HISTORY.md) contains the changelogs of older PostBOUND releases.
 
 ---
 
-## Version 0.23.6
+## Version 0.24.0
 
 ### 🐣 New features
 
-- The workload-loading functions (`pb.workloads.stack()`, etc.) now accept an explicit
-  `database` argument. This database is used for parsing when binding column references
-  to their relations. Structural binding still works as before and workloads like
-  JOB do not have the new parameter because they only use structural binding.
-  The database pool fallback also works as before.
-  The parameter is intended for situations where multiple DB connections need to
-  be maintained in the pool.
-- Allow specific databases to be removed from the database pool.
+None
 
 ### 💀 Breaking changes
 
-None
+- Removed the `relalg` module. It was practically unused and only created churn.
 
 ### 📰 Updates
 
-- JSON handling now supports Python's `Decimal`. This type is used by psycopg
-  and DuckDB to model `NUMERIC` and actual `DECIMAL`.
+None
 
 ### 🏥 Fixes
 
-- Fixed `read_workload` not adding the label prefix as intended. This also
-  affected Stack where directory prefixes were silently dropped.
-- Fixed `pb.parser.auto_bind_columns` having no effect.
-- Fixed `parse_query` ignoring `bind_columns` if a database was given.
+None
 
 ### ⚠️ Deprecations
 
@@ -63,5 +52,3 @@ We will definitely add support for pg_plan_advice as a hinting backend, potentia
 even making it the standard one and sunsetting development of the `pg_hint_plan`
 backend. We will have to wait and see whether pg_hint_plan will be maintained in
 the future.
-
-Additionally, the `relalg` module is due for a major overhaul.
