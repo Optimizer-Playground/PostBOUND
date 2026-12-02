@@ -38,15 +38,6 @@ class Version:
     """
 
     @staticmethod
-    def is_valid(ver: str | int | list[str] | list[int]) -> bool:
-        """Checks whether the provided version representation is valid."""
-        try:
-            _ = _wrap_version(ver)
-            return True
-        except ValueError:
-            return False
-
-    @staticmethod
     def wrap(ver: object) -> Version | None:
         """Tries to wrap the provided version representation into a Version instance. Returns None if not possible."""
         try:
@@ -66,29 +57,6 @@ class Version:
                 raise ValueError(f"Unknown version string: '{ver}'")
         except ValueError as e:
             raise ValueError(f"Unknown version string: '{ver}'") from e
-
-    @property
-    def major(self) -> int:
-        """Get the major version component."""
-        return self._version[0]
-
-    @property
-    def minor(self) -> int | None:
-        """Get the minor version component, if available."""
-        return self._version[1] if len(self._version) > 1 else None
-
-    @property
-    def patch(self) -> int | None:
-        """Get the patch version component, if available."""
-        return self._version[2] if len(self._version) > 2 else None
-
-    @property
-    def components(self) -> Iterable[int]:
-        """Get all version components as a list of integers."""
-        return self._version.copy()
-
-    def formatted(self, *, prefix: str = "", suffix: str = "", separator: str = "."):
-        return prefix + separator.join(str(v) for v in self._version) + suffix
 
     def __json__(self) -> jsondict:
         return str(self)
@@ -140,6 +108,38 @@ class Version:
             if other_version < own_version:
                 return False
         return len(self) < len(other)
+
+    @property
+    def major(self) -> int:
+        """Get the major version component."""
+        return self._version[0]
+
+    @property
+    def minor(self) -> int | None:
+        """Get the minor version component, if available."""
+        return self._version[1] if len(self._version) > 1 else None
+
+    @property
+    def patch(self) -> int | None:
+        """Get the patch version component, if available."""
+        return self._version[2] if len(self._version) > 2 else None
+
+    @property
+    def components(self) -> Iterable[int]:
+        """Get all version components as a list of integers."""
+        return self._version.copy()
+
+    @staticmethod
+    def is_valid(ver: str | int | list[str] | list[int]) -> bool:
+        """Checks whether the provided version representation is valid."""
+        try:
+            _ = _wrap_version(ver)
+            return True
+        except ValueError:
+            return False
+
+    def formatted(self, *, prefix: str = "", suffix: str = "", separator: str = "."):
+        return prefix + separator.join(str(v) for v in self._version) + suffix
 
     def __len__(self) -> int:
         return len(self._version)

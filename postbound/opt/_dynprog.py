@@ -428,31 +428,34 @@ class RelOptInfo:
 
     This is simply the set of all tables that are part of the relation.
     """
-
     pathlist: list[QueryPlan]
     """All access paths that can be used to compute this relation (that we know of and care about).
 
     In contrast to the original PG implementation, we don't care about sorting this list. Retaining the sort order is mainly
     an implementation detail and optimization of PG.
     """
-
     partial_paths: list[QueryPlan]
     """All access paths that can be used to compute this relation with parallel workers. Otherwise the same as `paths`."""
-
     cheapest_path: QueryPlan | None
     """The cheapest access path that we have found.
 
     Notice that this is only set after all paths for the RelOpt have been collected.
     """
-
     cheapest_partial_path: QueryPlan | None
     """The cheapest access path that we have found for parallel execution.
 
     Notice that this is only set after all paths for the RelOpt have been collected.
     """
-
     cardinality: Cardinality
     """The estimated number of rows that are produced by this relation."""
+
+    @override
+    def __hash__(self) -> int:
+        return hash(self.intermediate)
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, RelOptInfo) and self.intermediate == other.intermediate
 
     def __contains__(self, item: object) -> bool:
         match item:
@@ -464,14 +467,6 @@ class RelOptInfo:
                 raise TypeError(f"Cannot check membership of {type(item)} in RelOptInfo.")
 
         return item < self.intermediate
-
-    @override
-    def __hash__(self) -> int:
-        return hash(self.intermediate)
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, RelOptInfo) and self.intermediate == other.intermediate
 
     @override
     def __repr__(self) -> str:

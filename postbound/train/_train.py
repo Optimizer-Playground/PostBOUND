@@ -87,6 +87,14 @@ class TrainingSpec:
         self._features.extend(args)
         self._feature_set = frozenset(self._features)
 
+    @override
+    def __hash__(self) -> int:
+        return hash(self._feature_set)
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, TrainingSpec) and self._feature_set == other._feature_set
+
     @property
     def features(self) -> Sequence[TrainingFeature]:
         """Get the features as a sequence. The order of the features is preserved."""
@@ -149,14 +157,6 @@ class TrainingSpec:
 
     def __iter__(self):
         return iter(self.features)
-
-    @override
-    def __hash__(self) -> int:
-        return hash(self._feature_set)
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, TrainingSpec) and self._feature_set == other._feature_set
 
     @override
     def __repr__(self) -> str:

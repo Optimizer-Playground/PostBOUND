@@ -3,6 +3,7 @@ from __future__ import annotations
 import atexit
 import json
 from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, override
 
@@ -34,28 +35,24 @@ class _DBCacheJsonEncoder(json.JSONEncoder):
             return {"$time": o.isoformat()}
         elif isinstance(o, timedelta):
             return {"$timedelta": o.total_seconds()}
+        elif isinstance(o, Decimal):
+            return {"$decimal": str(o)}
         return super().default(o)
 
 
-class _DBCacheJsonDecoder(json.JSONDecoder):
-    def __init__(self, *args, **kwargs):
-        self._second_hook = kwargs.get("object_hook")
-        super().__init__(*args, object_hook=self.object_hook, **kwargs)
-
-    @override
-    def object_hook(self, obj: Any) -> Any:
-        if self._second_hook:
-            return self._second_hook(obj)
-
-        if "$datetime" in obj:
-            return datetime.fromisoformat(obj["$datetime"])
-        elif "$date" in obj:
-            return date.fromisoformat(obj["$date"])
-        elif "$time" in obj:
-            return time.fromisoformat(obj["$time"])
-        elif "$timedelta" in obj:
-            return timedelta(seconds=obj["$timedelta"])
-        return obj
+def _decode_cache_value(obj: dict[str, Any]) -> Any:
+    """`object_hook` for the offline cache: restores the values that `_DBCacheJsonEncoder` wrote."""
+    if "$datetime" in obj:
+        return datetime.fromisoformat(obj["$datetime"])
+    elif "$date" in obj:
+        return date.fromisoformat(obj["$date"])
+    elif "$time" in obj:
+        return time.fromisoformat(obj["$time"])
+    elif "$timedelta" in obj:
+        return timedelta(seconds=obj["$timedelta"])
+    elif "$decimal" in obj:
+        return Decimal(obj["$decimal"])
+    return obj
 
 
 _caches: dict[tuple[Database, Path | None], ResultCache] = {}
@@ -130,6 +127,14 @@ class ResultCache(Database):
         self._init_offline()
 
     @override
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, type(self)) and self._db == other._db and self.offline_file == other.offline_file
+
+    @override
+    def __hash__(self) -> int:
+        return hash((self._db, self.offline_file))
+
+    @override
     def schema(self) -> DatabaseSchema:
         return self._db.schema()
 
@@ -181,14 +186,6 @@ class ResultCache(Database):
     def close(self) -> None:
         self._db.close()
 
-    @override
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, type(self)) and self._db == other._db and self.offline_file == other.offline_file
-
-    @override
-    def __hash__(self) -> int:
-        return hash((self._db, self.offline_file))
-
     def _dump_cache(self) -> None:
         assert self.offline_file is not None
         with open(self.offline_file, "w") as f:
@@ -209,6 +206,6 @@ class ResultCache(Database):
             return
 
         with open(self.offline_file) as f:
-            self._cache = json.load(f, cls=_DBCacheJsonDecoder)
+            self._cache = json.load(f, object_hook=_decode_cache_value)
 
         atexit.register(self._dump_cache)

@@ -206,6 +206,14 @@ class GraphWalk(typing.Generic[NodeType]):
     start_node: NodeType
     path: Sequence[tuple[NodeType, dict | None]] = dataclasses.field(default_factory=list)
 
+    @override
+    def __hash__(self) -> int:
+        return hash((self.start_node, tuple(self.path)))
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, type(self)) and self.start_node == other.start_node and self.path == other.path
+
     def nodes(self) -> Sequence[NodeType]:
         """Provides all nodes that are visited by this walk, in the sequence in which they are visited.
 
@@ -261,14 +269,6 @@ class GraphWalk(typing.Generic[NodeType]):
 
     def __contains__(self, other: object) -> bool:
         return other in self.nodes()
-
-    @override
-    def __hash__(self) -> int:
-        return hash((self.start_node, tuple(self.path)))
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, type(self)) and self.start_node == other.start_node and self.path == other.path
 
     @override
     def __repr__(self) -> str:

@@ -149,6 +149,9 @@ class PreCheckResult:
         elif isinstance(context, Database):
             raise UnsupportedSystemError(context, self.failure_reason)
 
+    def __bool__(self) -> bool:
+        return self.passed
+
     def _generate_failure_str(self) -> str:
         """Creates a nice string of the failure messages from `failure_reason`s.
 
@@ -166,9 +169,6 @@ class PreCheckResult:
         else:
             raise ValueError("Unexpected failure reason type: " + str(self.failure_reason))
         return f"[{inner_contents}]"
-
-    def __bool__(self) -> bool:
-        return self.passed
 
 
 class UnsupportedQueryError(RuntimeError):
@@ -232,6 +232,14 @@ class OptimizationPreCheck:
 
     def __init__(self, name: str) -> None:
         self.name = name
+
+    @override
+    def __hash__(self) -> int:
+        return hash(self.name)
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, type(self)) and self.name == other.name
 
     def check_supported_query(self, query: SqlQuery) -> PreCheckResult:
         """Validates that a specific query does not contain any features that cannot be handled by an optimization strategy.
@@ -301,14 +309,6 @@ class OptimizationPreCheck:
         return item == self
 
     @override
-    def __hash__(self) -> int:
-        return hash(self.name)
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, type(self)) and self.name == other.name
-
-    @override
     def __repr__(self) -> str:
         return f"OptimizationPreCheck [{self.name}]"
 
@@ -355,6 +355,14 @@ class CompoundCheck(OptimizationPreCheck):
         self.checks = [check for check in checks if not isinstance(check, EmptyPreCheck)]
 
     @override
+    def __hash__(self) -> int:
+        return hash(tuple(self.checks))
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, type(self)) and self.checks == other.checks
+
+    @override
     def check_supported_query(self, query: SqlQuery) -> PreCheckResult:
         check_results = [check.check_supported_query(query) for check in self.checks]
         aggregated_passed = all(check_result.passed for check_result in check_results)
@@ -370,14 +378,6 @@ class CompoundCheck(OptimizationPreCheck):
     @override
     def __contains__(self, item: object) -> bool:
         return super().__contains__(item) or any(item in child_check for child_check in self.checks)
-
-    @override
-    def __hash__(self) -> int:
-        return hash(tuple(self.checks))
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, type(self)) and self.checks == other.checks
 
     @override
     def __str__(self) -> str:
@@ -482,6 +482,18 @@ class EquiJoinPreCheck(OptimizationPreCheck):
         self._allow_nesting = allow_nesting
 
     @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self._allow_conjunctions == other._allow_conjunctions
+            and self._allow_nesting == other._allow_nesting
+        )
+
+    @override
+    def __hash__(self) -> int:
+        return hash((self.name, self._allow_conjunctions, self._allow_nesting))
+
+    @override
     def check_supported_query(self, query: SqlQuery) -> PreCheckResult:
         join_predicates = query.joins()
         all_passed = all(self._perform_predicate_check(join_pred) for join_pred in join_predicates)
@@ -556,18 +568,6 @@ class EquiJoinPreCheck(OptimizationPreCheck):
         if not self._allow_conjunctions or predicate.operation != CompoundOperator.And:
             return False
         return all(self._perform_predicate_check(child_pred) for child_pred in predicate.iterchildren())
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self._allow_conjunctions == other._allow_conjunctions
-            and self._allow_nesting == other._allow_nesting
-        )
-
-    @override
-    def __hash__(self) -> int:
-        return hash((self.name, self._allow_conjunctions, self._allow_nesting))
 
 
 class InnerJoinPreCheck(OptimizationPreCheck):

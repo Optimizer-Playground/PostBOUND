@@ -24,7 +24,12 @@ from __future__ import annotations
 
 import os
 import pathlib
-from collections.abc import Iterator
+import pickle
+import subprocess
+import sys
+import types
+from collections.abc import Callable, Iterator
+from typing import Any, TypeVar
 
 import pytest
 
@@ -311,6 +316,105 @@ def emulation_fallback_disabled() -> Iterator[None]:
         yield
     finally:
         db.enable_emulation_fallback = previous
+
+
+T = TypeVar("T")
+
+#: Runs inside the `foreign_session` interpreter. Reads one ``module:function`` request per line from stdin, calls
+#: the function and answers with its pickled result (length-prefixed). The real stdout is reserved for these answers;
+#: anything the code under test prints is redirected to stderr so that it cannot corrupt the stream.
+_FOREIGN_SESSION_WORKER = """
+import importlib, os, pickle, sys, traceback
+answers = os.fdopen(os.dup(1), "wb")
+os.dup2(2, 1)
+
+def answer(payload):
+    data = pickle.dumps(payload)
+    answers.write(len(data).to_bytes(8, "big") + data)
+    answers.flush()
+
+answer(hash("postbound-hash-probe"))
+for request in sys.stdin:
+    module, _, name = request.strip().partition(":")
+    try:
+        answer((True, getattr(importlib.import_module(module), name)()))
+    except BaseException:
+        answer((False, traceback.format_exc()))
+"""
+
+
+class ForeignSession:
+    """A second Python interpreter that runs with a different hash seed than the test process.
+
+    String hashes are salted per interpreter session, so an object that pickles a precomputed hash value behaves
+    correctly when it is unpickled in the same process, but breaks as soon as it is unpickled by another one: it no
+    longer matches equal objects created there and is not found in sets or dicts. Loading objects that were pickled
+    by this session reproduces that situation.
+
+    The interpreter is started once per test session and serves any number of `load` calls.
+    """
+
+    def __init__(self) -> None:
+        current_seed = os.environ.get("PYTHONHASHSEED")
+        foreign_seed = "2" if current_seed == "1" else "1"
+        self._process = subprocess.Popen(
+            [sys.executable, "-W", "ignore", "-c", _FOREIGN_SESSION_WORKER],
+            cwd=repo_root(),
+            env={**os.environ, "PYTHONHASHSEED": foreign_seed},
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        )
+        foreign_probe = self._receive()
+        if foreign_probe == hash("postbound-hash-probe"):
+            raise RuntimeError("The foreign session uses the same string hashes as the test process")
+
+    def load(self, builder: Callable[[], T]) -> T:
+        """Calls `builder` in the foreign session and unpickles its result in the test process.
+
+        Parameters
+        ----------
+        builder : Callable[[], T]
+            A function without parameters, defined at the top level of an importable module (typically the test
+            module itself). It is imported by name in the foreign session.
+
+        Returns
+        -------
+        T
+            The object that `builder` created in the foreign session.
+        """
+        if not isinstance(builder, types.FunctionType) or "." in builder.__qualname__:
+            raise TypeError(f"Builders must be module-level functions, not {builder!r}")
+        assert self._process.stdin is not None
+        self._process.stdin.write(f"{builder.__module__}:{builder.__qualname__}\n".encode())
+        self._process.stdin.flush()
+        succeeded, payload = self._receive()
+        if not succeeded:
+            raise RuntimeError(f"Building {builder.__qualname__} failed in the foreign session:\n{payload}")
+        return payload
+
+    def close(self) -> None:
+        """Shuts the foreign interpreter down."""
+        assert self._process.stdin is not None
+        self._process.stdin.close()
+        self._process.wait(timeout=10)
+
+    def _receive(self) -> Any:
+        assert self._process.stdout is not None
+        size = self._process.stdout.read(8)
+        if len(size) != 8:
+            raise RuntimeError("The foreign session terminated unexpectedly")
+        return pickle.loads(self._process.stdout.read(int.from_bytes(size, "big")))
+
+
+@pytest.fixture(scope="session")
+def foreign_session() -> Iterator[ForeignSession]:
+    """A second interpreter with a different hash seed, to test that pickled objects can be loaded by another
+    session. See `ForeignSession`."""
+    session = ForeignSession()
+    try:
+        yield session
+    finally:
+        session.close()
 
 
 def pytest_report_header(config: pytest.Config) -> list[str]:

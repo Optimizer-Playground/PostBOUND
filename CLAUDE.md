@@ -151,6 +151,24 @@ explicit imports in `qal/__init__.py`.
 and compute `self._hash_val` in `__init__`, returning it from `__hash__`. Preserve this pattern — the optimizer hot
 loops depend on it. Never mutate a qal object; construct a new one (see `transform`).
 
+**Class member order.** Class bodies follow a fixed order of groups. It is a manual rule (no tool enforces it), so
+apply it whenever you add or move a member. Within a group, keep the existing order and keep related members (e.g. a
+property and its setter, `@overload`s and their implementation) together.
+
+1. **Class attributes and constants**, including nested classes and enum members.
+2. **Alternate constructors**: `@staticmethod`/`@classmethod` factories that return an instance of the class (e.g.
+   `TableReference.create_virtual`, `JoinTree.create_scan`). Other static or class methods are regular public methods.
+3. **Construction**: `__init_subclass__`, `__new__`, `__init__`, `__post_init__`, followed by the dunder attributes
+   that mirror the instance attributes (`__slots__`, `__match_args__`).
+4. **Value contract**, i.e. everything derived from the attribute set that must be updated together with `__init__`:
+   `__eq__`, `__ne__`, the ordering comparisons (`__lt__`, …), `__hash__` (also `__hash__ = ...` assignments),
+   `__reduce__`/`__getstate__`/`__setstate__`, `__copy__`/`__deepcopy__`, and `__json__`.
+5. **Public interface**: properties (with their setters) first, then the public methods.
+6. **Protocol and operator dunders**: container/iteration protocols, `__bool__`, `__call__`, arithmetic operators,
+   context managers, `__getattr__`, and any other dunder not listed in groups 3, 4 or 8.
+7. **Private methods** (`_name` and `__name`).
+8. **Presentation**: `__repr__`, `__str__`, `__format__`, and IPython display hooks (`_repr_pretty_`, `_repr_html_`, …).
+
 **`@override` on every override.** Any method that overrides or implements a base-class method — abstract stage
 methods, visitor callbacks, and also dunders inherited from `object` (`__hash__`, `__eq__`, `__repr__`, `__str__`) —
 is decorated with `typing.override`, placed directly above the `def` (below `@property`/`@classmethod`/

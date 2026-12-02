@@ -10,7 +10,16 @@ from __future__ import annotations
 
 from postbound import parser
 from postbound._core import ColumnReference, TableReference
-from postbound.qal import Explain, Limit, SelectStatement, SetOperator, SetQuery, is_select_query, is_set_query
+from postbound.qal import (
+    Explain,
+    Limit,
+    SelectStatement,
+    SetOperator,
+    SetQuery,
+    SqlQuery,
+    is_select_query,
+    is_set_query,
+)
 
 R = TableReference("r")
 S = TableReference("s")
@@ -274,3 +283,37 @@ def test_set_query_accepts_the_same_explain_keyword_as_select_statement() -> Non
     query = SetQuery(lhs, rhs, set_operation=SetOperator.Union, explain=explain)
 
     assert query.explain == explain
+
+
+def _query_pickle_corpus() -> list[SqlQuery]:
+    return [
+        parse(
+            """
+            /*+ HashJoin(r s) */
+            WITH c AS (SELECT t.a FROM t WHERE t.b > 1)
+            SELECT DISTINCT r.a, count(*) AS cnt
+            FROM r JOIN s ON r.a = s.b, c
+            WHERE r.c IN (1, 2) AND EXISTS (SELECT 1 FROM u WHERE u.a = r.a)
+            GROUP BY r.a
+            HAVING count(*) > 1
+            ORDER BY r.a DESC
+            LIMIT 10
+            """
+        ),
+        parse("EXPLAIN SELECT r.a FROM r UNION ALL SELECT s.b FROM s ORDER BY 1 LIMIT 3"),
+    ]
+
+
+def test_queries_unpickled_in_another_session_match_local_queries(foreign_session) -> None:
+    """Regression guard for the `TableReference` pickling fix: queries cache their hash value in `_hash_val`, and
+    pickle used to store that value verbatim. String hashes are salted per interpreter session, so a query loaded by
+    another session no longer matched an equal query created there (e.g. as a dict key of a result cache).
+    """
+    queries = _query_pickle_corpus()
+
+    loaded = foreign_session.load(_query_pickle_corpus)
+
+    assert [type(query) for query in loaded] == [SelectStatement, SetQuery]
+    assert loaded == queries
+    assert [hash(query) for query in loaded] == [hash(query) for query in queries]
+    assert loaded[0].tables() == queries[0].tables()

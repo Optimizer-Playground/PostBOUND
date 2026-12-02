@@ -178,11 +178,6 @@ class PostgresExplain:
         that PostBOUND does not model explicitly.
     """
 
-    @staticmethod
-    def all_node_types() -> frozenset[NodeType]:
-        """All node types that are currently recognized by PostBOUND."""
-        return frozenset(get_args(NodeType))
-
     def __init__(self, explain_data: dict) -> None:
         self.node_type: NodeType = explain_data["Node Type"]
 
@@ -238,6 +233,24 @@ class PostgresExplain:
             )
         )
 
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self.explain_data,))
+
+    @override
+    def __hash__(self) -> int:
+        return self._hash_val
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self.node_type == other.node_type
+            and self.relation_name == other.relation_name
+            and self.relation_alias == other.relation_alias
+            and self.children == other.children
+        )
+
     @property
     def true_cardinality(self) -> float:
         if self.node_type in {"BitmapAnd", "BitmapOr"}:
@@ -249,6 +262,11 @@ class PostgresExplain:
             )
             return math.nan
         return self._true_card
+
+    @staticmethod
+    def all_node_types() -> frozenset[NodeType]:
+        """All node types that are currently recognized by PostBOUND."""
+        return frozenset(get_args(NodeType))
 
     def is_scan(self) -> bool:
         """Checks, whether the current node corresponds to a scan node.
@@ -371,6 +389,32 @@ class PostgresExplain:
 
         return qep
 
+    def inspect(self, *, _indentation: int = 0) -> str:
+        """Provides a pretty string representation of the *EXPLAIN* sub-plan that can be printed.
+
+        Parameters
+        ----------
+        _indentation : int, optional
+            This parameter is internal to the method and ensures that the correct indentation is used for the child nodes
+            of the plan. When inspecting the root node, this value is set to its default value of `0`.
+
+        Returns
+        -------
+        str
+            A string representation of the *EXPLAIN* sub-plan.
+        """
+        if self.parent_relationship in ("InitPlan", "SubPlan"):
+            padding = " " * (max(_indentation - 2, 0))
+            cte_name = self.subplan_name if self.subplan_name else ""
+            own_inspection = [f"{padding}{self.parent_relationship}: {cte_name}"]
+        else:
+            own_inspection = []
+        padding = " " * _indentation
+        prefix = f"{padding}<- " if padding else ""
+        own_inspection += [prefix + str(self)]
+        child_inspections = [child.inspect(_indentation=_indentation + 2) for child in self.children]
+        return "\n".join(own_inspection + child_inspections)
+
     def _generate_qep(self, *, card_adjustment: float = 1.0) -> QueryPlan:
         child_nodes = []
         inner_child, outer_child, subplan_child = None, None, None
@@ -454,32 +498,6 @@ class PostgresExplain:
 
         return plan
 
-    def inspect(self, *, _indentation: int = 0) -> str:
-        """Provides a pretty string representation of the *EXPLAIN* sub-plan that can be printed.
-
-        Parameters
-        ----------
-        _indentation : int, optional
-            This parameter is internal to the method and ensures that the correct indentation is used for the child nodes
-            of the plan. When inspecting the root node, this value is set to its default value of `0`.
-
-        Returns
-        -------
-        str
-            A string representation of the *EXPLAIN* sub-plan.
-        """
-        if self.parent_relationship in ("InitPlan", "SubPlan"):
-            padding = " " * (max(_indentation - 2, 0))
-            cte_name = self.subplan_name if self.subplan_name else ""
-            own_inspection = [f"{padding}{self.parent_relationship}: {cte_name}"]
-        else:
-            own_inspection = []
-        padding = " " * _indentation
-        prefix = f"{padding}<- " if padding else ""
-        own_inspection += [prefix + str(self)]
-        child_inspections = [child.inspect(_indentation=_indentation + 2) for child in self.children]
-        return "\n".join(own_inspection + child_inspections)
-
     def _infer_sorting_from_children(self) -> list[SortKey]:
         # TODO: Postgres is a cruel mistress. Even if output is sorted, it might not be marked as such.
         # For example, in index scans, this is implictly encoded in the index condition, somethimes even nested in other
@@ -490,20 +508,6 @@ class PostgresExplain:
     def _parse_sort_keys(self) -> list[SortKey]:
         # TODO implementation
         return []
-
-    @override
-    def __hash__(self) -> int:
-        return self._hash_val
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self.node_type == other.node_type
-            and self.relation_name == other.relation_name
-            and self.relation_alias == other.relation_alias
-            and self.children == other.children
-        )
 
     @override
     def __repr__(self) -> str:
@@ -566,6 +570,17 @@ class PostgresPlan:
         self.query_plan = PostgresExplain(self.explain_data["Plan"])
         self._normalized_plan = self.query_plan.as_qep(planning_time=self.planning_time)
 
+    def __json__(self) -> Any:
+        return self.explain_data
+
+    @override
+    def __hash__(self) -> int:
+        return hash(self.query_plan)
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, type(self)) and self.query_plan == other.query_plan
+
     @property
     def root(self) -> PostgresExplain:
         """Gets the root node of the actual query plan."""
@@ -616,9 +631,6 @@ class PostgresPlan:
         """
         return self.query_plan.inspect()
 
-    def __json__(self) -> Any:
-        return self.explain_data
-
     @override
     def __getattribute__(self, name: str) -> Any:
         # All methods that are not defined on the Postgres plan delegate to the default DB plan
@@ -631,14 +643,6 @@ class PostgresPlan:
             except AttributeError:
                 normalized_plan = object.__getattribute__(self, "_normalized_plan")
                 return normalized_plan.__getattribute__(name)
-
-    @override
-    def __hash__(self) -> int:
-        return hash(self.query_plan)
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, type(self)) and self.query_plan == other.query_plan
 
     @override
     def __repr__(self) -> str:

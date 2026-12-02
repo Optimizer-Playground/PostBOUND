@@ -44,6 +44,15 @@ class PerfectCardinalities(CardinalityEstimator):
         be returned.
     """
 
+    def __init__(
+        self, database: Database | None = None, *, allow_cross_products: bool = False, timeout: TimeS | None = None
+    ) -> None:
+        super().__init__(allow_cross_products=allow_cross_products)
+        self.database = database if database is not None else DatabasePool.get_instance().current_database()
+        if not self.database.provides(TimeoutSupport) and timeout is not None:
+            raise ValueError(f"Database {self.database} does not provide timeout support")
+        self._timeout = timeout
+
     @staticmethod
     def cached(
         database: Database | None = None,
@@ -55,15 +64,6 @@ class PerfectCardinalities(CardinalityEstimator):
         estimator = PerfectCardinalities(database, allow_cross_products=allow_cross_products, timeout=timeout)
         offline = OfflineCardinalities(offline_file, fallback=estimator)
         return offline
-
-    def __init__(
-        self, database: Database | None = None, *, allow_cross_products: bool = False, timeout: TimeS | None = None
-    ) -> None:
-        super().__init__(allow_cross_products=allow_cross_products)
-        self.database = database if database is not None else DatabasePool.get_instance().current_database()
-        if not self.database.provides(TimeoutSupport) and timeout is not None:
-            raise ValueError(f"Database {self.database} does not provide timeout support")
-        self._timeout = timeout
 
     @override
     def calculate_estimate(

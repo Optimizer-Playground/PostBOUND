@@ -83,6 +83,7 @@ deadlock (e.g. in the multiprocessing timeout code) into a failure; no test shou
 | `no_column_binding`           | you parse SQL with _unqualified_ columns and do not care about binding.                                                                                                                                 |
 | `emulation_fallback_disabled` | the test depends on `db.enable_emulation_fallback` being off.                                                                                                                                           |
 | `pg_connect_dir`              | you need the directory holding `.psycopg_connection_*` files (the repo root, CWD-independent).                                                                                                          |
+| `foreign_session`             | you test that pickled objects survive being loaded by _another_ interpreter session (which hashes strings differently): `foreign_session.load(builder)` runs a module-level function there and unpickles its result. |
 
 Any **new process-global flag** that a test must flip gets its own save-and-restore fixture in `conftest.py`, following
 `no_column_binding` / `emulation_fallback_disabled`. Never assign a module-level flag directly in a test.

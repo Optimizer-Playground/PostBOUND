@@ -2244,6 +2244,7 @@ class _TableReferenceRenamer(
     @override
     def visit_where_clause(self, clause: Where, *args, **kwargs) -> Where:
         renamed_predicate = clause.root.accept_visitor(self)
+        assert isinstance(renamed_predicate, AbstractPredicate)
         return Where(renamed_predicate)
 
     @override
@@ -2254,6 +2255,7 @@ class _TableReferenceRenamer(
     @override
     def visit_having_clause(self, clause: Having, *args, **kwargs) -> Having:
         renamed_predicate = clause.condition.accept_visitor(self)
+        assert isinstance(renamed_predicate, AbstractPredicate)
         return Having(renamed_predicate)
 
     @override
@@ -2322,6 +2324,7 @@ class _TableReferenceRenamer(
         **kwargs,
     ) -> CompoundPredicate:
         renamed_child = predicate.child.accept_visitor(self)
+        assert isinstance(renamed_child, AbstractPredicate)
         return NotPredicate(renamed_child)
 
     @override
@@ -2332,7 +2335,8 @@ class _TableReferenceRenamer(
         **kwargs,
     ) -> CompoundPredicate:
         renamed_children = [child.accept_visitor(self) for child in predicate.children]
-        return OrPredicate(renamed_children)
+        assert all(isinstance(child, AbstractPredicate) for child in renamed_children)
+        return OrPredicate(renamed_children)  # type: ignore - guarded by the check above
 
     @override
     def visit_and_predicate(
@@ -2342,7 +2346,8 @@ class _TableReferenceRenamer(
         **kwargs,
     ) -> CompoundPredicate:
         renamed_children = [child.accept_visitor(self) for child in predicate.children]
-        return AndPredicate(renamed_children)
+        assert all(isinstance(child, AbstractPredicate) for child in renamed_children)
+        return AndPredicate(renamed_children)  # type: ignore - guarded by the check above
 
     @override
     def visit_static_value_expr(self, expr: StaticValueExpression, *args, **kwargs) -> StaticValueExpression:
@@ -2375,6 +2380,7 @@ class _TableReferenceRenamer(
         renamed_args = [arg.accept_visitor(self) for arg in expr.arguments]
         renamed_kwargs = {kw: arg.accept_visitor(self) for kw, arg in expr.keyword_args.items()}
         renamed_filter = expr.filter_where.accept_visitor(self) if expr.filter_where else None
+        assert renamed_filter is None or isinstance(renamed_filter, AbstractPredicate)
         return FunctionExpression(
             expr.function,
             renamed_args,
@@ -2400,6 +2406,11 @@ class _TableReferenceRenamer(
         renamed_partition = [part.accept_visitor(self) for part in expr.partitioning]
         renamed_ordering = expr.ordering.accept_visitor(self) if expr.ordering else None
         renamed_filter = expr.filter_condition.accept_visitor(self) if expr.filter_condition else None
+
+        assert isinstance(renamed_window_func, FunctionExpression)
+        assert renamed_ordering is None or isinstance(renamed_ordering, OrderBy)
+        assert renamed_filter is None or isinstance(renamed_filter, AbstractPredicate)
+
         return WindowExpression(
             renamed_window_func,
             partitioning=renamed_partition,
@@ -2414,6 +2425,7 @@ class _TableReferenceRenamer(
         for condition, value in expr.cases:
             renamed_condition = condition.accept_visitor(self)
             renamed_value = value.accept_visitor(self)
+            assert isinstance(renamed_condition, AbstractPredicate)
             renamed_cases.append((renamed_condition, renamed_value))
 
         renamed_simple = expr.simple_expression.accept_visitor(self) if expr.simple_expression else None

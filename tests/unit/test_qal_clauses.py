@@ -6,18 +6,27 @@ As with expressions and predicates, clauses are obtained by parsing real SQL thr
 
 from __future__ import annotations
 
+import inspect
+
 import pytest
 
 from postbound import parser
 from postbound._core import ColumnReference, TableReference
 from postbound.qal import (
     DirectTableSource,
+    Explain,
     FunctionTableSource,
     Hint,
     JoinTableSource,
     JoinType,
+    Ordering,
+    Projection,
+    SqlClause,
     SubqueryTableSource,
+    TableSource,
     ValuesTableSource,
+    WithQuery,
+    _qal,
     all_simple_from,
 )
 
@@ -378,3 +387,90 @@ def test_predicates_of_a_natural_join_keep_the_where_predicates() -> None:
 
     assert predicates is not None
     assert str(predicates) == "r.x > 5"
+
+
+def _clause_pickle_corpus() -> list[object]:
+    """One instance of every concrete clause, table source and clause component, taken from parsed queries."""
+    query = parse(
+        """
+        /*+ HashJoin(r s) */
+        EXPLAIN (ANALYZE, FORMAT JSON)
+        WITH c AS MATERIALIZED (SELECT r.a FROM r), v(x, y) AS (VALUES (1, 'a'))
+        SELECT DISTINCT ON (r.a) r.a, count(*) AS cnt
+        FROM r JOIN s ON r.id = s.rid LEFT JOIN t ON s.id = t.sid, c,
+            LATERAL (SELECT u.a FROM u WHERE u.id = r.id) AS sq, (VALUES (1, 2)) AS vals(p, q),
+            generate_series(1, 10) AS g
+        WHERE r.x > 1
+        GROUP BY r.a
+        HAVING count(*) > 2
+        ORDER BY r.a DESC NULLS FIRST
+        LIMIT 10 OFFSET 5
+        """
+    )
+    outer_join = query.from_clause.items[0]
+    assert isinstance(outer_join, JoinTableSource)
+    inner_join = outer_join.lhs
+    assert isinstance(inner_join, JoinTableSource)
+    table_sources = [outer_join, inner_join, inner_join.lhs, *query.from_clause.items[1:]]
+    set_clauses = [
+        clause
+        for sql in [
+            "SELECT r.a FROM r UNION ALL SELECT s.b FROM s",
+            "SELECT r.a FROM r EXCEPT SELECT s.b FROM s",
+            "SELECT r.a FROM r INTERSECT SELECT s.b FROM s",
+        ]
+        for clause in parse(sql).clauses()
+    ]
+    return [
+        *query.clauses(),
+        *set_clauses,
+        *table_sources,
+        *query.cte_clause.queries,
+        *query.select_clause.targets,
+        *query.orderby_clause.expressions,
+    ]
+
+
+def test_every_clause_unpickled_in_another_session_matches_local_clauses(foreign_session) -> None:
+    """Regression guard for the `TableReference` pickling fix: clauses, table sources, CTE queries, projections and
+    orderings cache their hash value in `_hash_val`, and pickle used to store that value verbatim. String hashes are
+    salted per interpreter session, so a clause loaded by another session no longer matched equal clauses created
+    there (e.g. in sets or dicts).
+    """
+    clauses = _clause_pickle_corpus()
+    concrete_clauses = {
+        cls
+        for cls in vars(_qal).values()
+        if isinstance(cls, type)
+        and issubclass(cls, (SqlClause, TableSource, WithQuery, Projection, Ordering))
+        and not inspect.isabstract(cls)
+    }
+
+    loaded = foreign_session.load(_clause_pickle_corpus)
+
+    assert {type(clause) for clause in clauses} == concrete_clauses
+    assert [type(clause) for clause in loaded] == [type(clause) for clause in clauses]
+    assert loaded == clauses
+    assert [hash(clause) for clause in loaded] == [hash(clause) for clause in clauses]
+
+
+def test_explain_hash_does_not_depend_on_how_the_default_format_was_given() -> None:
+    """Regression guard for the `TableReference` pickling fix: `Explain` normalizes an empty format to *None* but
+    hashed the raw argument, so equal clauses had different hashes (and pickling, which re-creates the clause from its
+    normalized attributes, would have changed the hash).
+    """
+    assert hash(Explain(target_format="")) == hash(Explain(target_format=None))
+
+
+def test_with_query_hash_does_not_depend_on_how_the_target_name_was_given() -> None:
+    """Regression guard for the `TableReference` pickling fix: `WithQuery` stores its target as a name but hashed the
+    raw argument, so a CTE created from a `TableReference` and an equal one created from its name had different hashes
+    (and pickling, which re-creates the CTE from its normalized attributes, would have changed the hash).
+    """
+    query = parse("SELECT r.a FROM r")
+
+    from_table = WithQuery(query, TableReference.create_virtual("c"))
+    from_name = WithQuery(query, "c")
+
+    assert from_table == from_name
+    assert hash(from_table) == hash(from_name)

@@ -291,6 +291,19 @@ class Database(ABC):
     def __init__(self, system_name: str) -> None:
         self.system_name = system_name
 
+    def __json__(self) -> jsondict:
+        return self.describe()
+
+    @abstractmethod
+    @override
+    def __hash__(self) -> int:
+        raise NotImplementedError
+
+    @abstractmethod
+    @override
+    def __eq__(self, other: object) -> bool:
+        raise NotImplementedError
+
     @abstractmethod
     def schema(self) -> DatabaseSchema:
         """Provides access to the underlying schema information of the database."""
@@ -494,19 +507,6 @@ class Database(ABC):
         """Checks, whether the database interface supports a specific protocol."""
         return isinstance(self, support)
 
-    def __json__(self) -> jsondict:
-        return self.describe()
-
-    @abstractmethod
-    @override
-    def __hash__(self) -> int:
-        raise NotImplementedError
-
-    @abstractmethod
-    @override
-    def __eq__(self, other: object) -> bool:
-        raise NotImplementedError
-
     @override
     def __repr__(self) -> str:
         return str(self)
@@ -538,6 +538,19 @@ class PrimaryKeyRef(Sequence[BoundColumnReference]):
         self._columns = tuple(col.drop_table_alias() for col in columns)
         self._table = columns[0].table.drop_alias()
 
+    def __json__(self) -> jsondict:
+        return {"columns": self._columns}
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, PrimaryKeyRef):
+            return NotImplemented
+        return self._table == other._table and set(self._columns) == set(other._columns)
+
+    @override
+    def __hash__(self) -> int:
+        return hash((frozenset(self._columns), self._table))
+
     @property
     def columns(self) -> Sequence[BoundColumnReference]:
         """The columns in the primary key."""
@@ -566,9 +579,6 @@ class PrimaryKeyRef(Sequence[BoundColumnReference]):
             raise ValueError("Cannot simplify a composite primary key.")
         return self._columns[0]
 
-    def __json__(self) -> jsondict:
-        return {"columns": self._columns}
-
     @override
     def __len__(self) -> int:
         return len(self._columns)
@@ -583,16 +593,6 @@ class PrimaryKeyRef(Sequence[BoundColumnReference]):
     def __getitem__(self, index):
         # let's not worry about type annotations for slices
         return self._columns[index]
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, PrimaryKeyRef):
-            return NotImplemented
-        return self._table == other._table and set(self._columns) == set(other._columns)
-
-    @override
-    def __hash__(self) -> int:
-        return hash((frozenset(self._columns), self._table))
 
     @override
     def __repr__(self) -> str:
@@ -647,6 +647,22 @@ class ForeignKeyRef:
             raise ValueError("Referenced columns must belong to the same table.")
         self._referenced_cols = tuple(col.drop_table_alias() for col in referenced_cols)
         self._referenced_table = referenced_cols[0].table.drop_alias()
+
+    def __json__(self) -> jsondict:
+        return {"foreign_key_columns": self._fk_cols, "referenced_columns": self._referenced_cols}
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, ForeignKeyRef):
+            return NotImplemented
+
+        own_mapping = frozenset(zip(self._fk_cols, self._referenced_cols, strict=True))
+        other_mapping = frozenset(zip(other._fk_cols, other._referenced_cols, strict=True))
+        return own_mapping == other_mapping
+
+    @override
+    def __hash__(self) -> int:
+        return hash(frozenset(zip(self._fk_cols, self._referenced_cols, strict=True)))
 
     @property
     def fk_cols(self) -> Sequence[BoundColumnReference]:
@@ -708,22 +724,6 @@ class ForeignKeyRef:
         if not self.is_simple():
             raise ValueError("Cannot simplify a composite foreign key.")
         return self._referenced_cols[0]
-
-    def __json__(self) -> jsondict:
-        return {"foreign_key_columns": self._fk_cols, "referenced_columns": self._referenced_cols}
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, ForeignKeyRef):
-            return NotImplemented
-
-        own_mapping = frozenset(zip(self._fk_cols, self._referenced_cols, strict=True))
-        other_mapping = frozenset(zip(other._fk_cols, other._referenced_cols, strict=True))
-        return own_mapping == other_mapping
-
-    @override
-    def __hash__(self) -> int:
-        return hash(frozenset(zip(self._fk_cols, self._referenced_cols, strict=True)))
 
     @override
     def __repr__(self) -> str:
@@ -858,6 +858,14 @@ class DatabaseSchema(ABC, Mapping[TableReference, TableInfo]):
         self._prep_placeholder = prep_placeholder
         self._default_schema = default_schema
         self._default_catalog = default_catalog
+
+    @override
+    def __hash__(self) -> int:
+        return hash(self._db)
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, type(self)) and self._db == other._db
 
     def tables(
         self, *, catalog: str = "", schema: str = "", include_system_tables: bool = False
@@ -1741,12 +1749,6 @@ class DatabaseSchema(ABC, Mapping[TableReference, TableInfo]):
             g.add_edges_from(edges)
         return list(nx.connected_components(g))
 
-    def _as_tabref(self, name: str, *, catalog: str, schema: str) -> TableReference:
-        """Creates a TableReference object, but omits the catalog and schema if they are equal to the default values."""
-        catalog = catalog if catalog and catalog != self._default_catalog else ""
-        schema = schema if schema and schema != self._default_schema else ""
-        return TableReference(name, schema=schema, catalog=catalog)
-
     @overload
     def __getitem__(self, key: TableReference) -> TableInfo: ...
 
@@ -1845,13 +1847,11 @@ class DatabaseSchema(ABC, Mapping[TableReference, TableInfo]):
     def __len__(self) -> int:
         return len(self.tables())
 
-    @override
-    def __hash__(self) -> int:
-        return hash(self._db)
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, type(self)) and self._db == other._db
+    def _as_tabref(self, name: str, *, catalog: str, schema: str) -> TableReference:
+        """Creates a TableReference object, but omits the catalog and schema if they are equal to the default values."""
+        catalog = catalog if catalog and catalog != self._default_catalog else ""
+        schema = schema if schema and schema != self._default_schema else ""
+        return TableReference(name, schema=schema, catalog=catalog)
 
     @override
     def __repr__(self) -> str:
@@ -2010,11 +2010,11 @@ _MirroredStrategies: dict[HistogramApproximation, HistogramApproximation] = {
 
 
 class _HistElem[T](Protocol):
-    def __sub__(self, other: T) -> T: ...
-
     def __lt__(self, other: T) -> bool: ...
 
     def __gt__(self, other: T) -> bool: ...
+
+    def __sub__(self, other: T) -> T: ...
 
 
 class Histogram[T: _HistElem]:
@@ -2093,6 +2093,26 @@ class Histogram[T: _HistElem]:
         self._freq_per_bucket = self._n_rows // len(self._bounds)
         self._cumulative_frequencies = [0, *itertools.accumulate(self._frequencies)]
         self._bucket_interpolation = bucket_interpolation
+
+    def __json__(self) -> jsondict:
+        return {
+            "bounds": self._bounds,
+            "frequencies": self._frequencies,
+            "lower": self._lower,
+            "n_rows": self._n_rows,
+            "bucket_interpolation": self._bucket_interpolation,
+        }
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self._bounds == other._bounds
+            and self._frequencies == other._frequencies
+            and self._lower == other._lower
+            and self._n_rows == other._n_rows
+            and self._bucket_interpolation == other._bucket_interpolation
+        )
 
     @property
     def bounds(self) -> Sequence[T]:
@@ -2229,26 +2249,6 @@ class Histogram[T: _HistElem]:
 
     def __getitem__(self, idx: int) -> tuple[T, int]:
         return self._bounds[idx], self._frequencies[idx]
-
-    def __json__(self) -> jsondict:
-        return {
-            "bounds": self._bounds,
-            "frequencies": self._frequencies,
-            "lower": self._lower,
-            "n_rows": self._n_rows,
-            "bucket_interpolation": self._bucket_interpolation,
-        }
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self._bounds == other._bounds
-            and self._frequencies == other._frequencies
-            and self._lower == other._lower
-            and self._n_rows == other._n_rows
-            and self._bucket_interpolation == other._bucket_interpolation
-        )
 
     @override
     def __repr__(self) -> str:
@@ -2730,6 +2730,9 @@ class DatabasePool:
             _DB_POOL = DatabasePool()
         return _DB_POOL
 
+    def __init__(self):
+        self._pool: dict[str, Database] = {}
+
     @staticmethod
     def get_current() -> Database:
         """Provides the current database from the singleton database pool.
@@ -2746,9 +2749,6 @@ class DatabasePool:
         DatabasePool.current_database
         """
         return DatabasePool.get_instance().current_database()
-
-    def __init__(self):
-        self._pool: dict[str, Database] = {}
 
     def current_database(self) -> Database:
         """Provides the database that is currently stored in the pool, provided there is just one.

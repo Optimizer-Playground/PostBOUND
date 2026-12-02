@@ -97,6 +97,14 @@ class DuckDBDatabase(Database):
         self._timeout_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
 
     @override
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, type(self)) and self._dbfile == other._dbfile
+
+    @override
+    def __hash__(self) -> int:
+        return hash(self._dbfile)
+
+    @override
     def schema(self) -> DuckDBSchema:
         return self._schema
 
@@ -236,14 +244,6 @@ class DuckDBDatabase(Database):
         self._cur.execute(query)
         end_time = time.perf_counter_ns()
         self._last_query_runtime = (end_time - start_time) / 10**9  # convert to seconds
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, type(self)) and self._dbfile == other._dbfile
-
-    @override
-    def __hash__(self) -> int:
-        return hash(self._dbfile)
 
 
 class DuckDBSchema(DatabaseSchema):

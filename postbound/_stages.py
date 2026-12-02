@@ -156,6 +156,9 @@ class OptimizationStage:
     def __init__(self, name: str = "") -> None:
         self.name = name if name else type(self).__name__
 
+    def __json__(self) -> jsondict:
+        return self.describe()
+
     def fit_database(self, database: Database) -> TrainingMetrics:
         """Performs training based on the target database.
 
@@ -358,9 +361,6 @@ class OptimizationStage:
         OptimizationPipeline.describe
         """
         return {"name": self.name}
-
-    def __json__(self) -> jsondict:
-        return self.describe()
 
     @override
     def __repr__(self) -> str:

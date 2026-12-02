@@ -117,6 +117,11 @@ class ScriptedCursor(Cursor):
         self.calls: list[ExpectedQuery] = []
         self.closed = False
 
+    @property
+    def executed_sql(self) -> list[str]:
+        """The normalized SQL of every call, in order."""
+        return [call.normalized for call in self.calls]
+
     def expect(self, fragment: str, rows: ResultSet | None) -> ScriptedCursor:
         """Registers an additional response. Returns *self* so that calls can be chained."""
         self._responses[_normalize(fragment)] = rows
@@ -160,11 +165,6 @@ class ScriptedCursor(Cursor):
     @override
     def close(self) -> None:
         self.closed = True
-
-    @property
-    def executed_sql(self) -> list[str]:
-        """The normalized SQL of every call, in order."""
-        return [call.normalized for call in self.calls]
 
     def calls_mentioning(self, *fragments: str) -> list[ExpectedQuery]:
         """Every recorded call whose SQL contains all of `fragments`."""
@@ -332,49 +332,6 @@ class StaticSchema(DatabaseSchema):
         for fk in foreign_keys:
             self._fks[fk.table].append(fk)
 
-    # -- helpers -------------------------------------------------------------------------------------
-
-    def _require_columns(self, table: str, columns: Iterable[str]) -> None:
-        if table not in self._spec:
-            raise ValueError(f"Unknown table '{table}'")
-        known = {spec.name for spec in self._spec[table]}
-        for column in columns:
-            if column not in known:
-                raise ValueError(f"Unknown column '{table}.{column}'")
-
-    def _table_name(self, table: TableReference | str) -> str:
-        return table if isinstance(table, str) else table.full_name
-
-    def _known_table(self, table: TableReference | str) -> tuple[str, TableReference]:
-        """Normalizes `table` (dropping any alias) and checks that it exists."""
-        reference = table.drop_alias() if isinstance(table, TableReference) else TableReference(table)
-        if reference.full_name not in self._spec:
-            raise KeyError(f"Unknown table '{reference}'")
-        return reference.full_name, reference
-
-    def _lookup(self, column: ColumnReference) -> column_spec:
-        table = self._table_name(column.table) if column.table is not None else None
-        if table is None or table not in self._spec:
-            raise KeyError(f"Unknown table for column '{column}'")
-        for spec in self._spec[table]:
-            if spec.name == column.name:
-                return spec
-        raise KeyError(f"Unknown column '{column}'")
-
-    def _column_set(self, column: ColumnReference | Iterable[ColumnReference]) -> tuple[str, set[str]]:
-        """Applies the argument checks of the production multi-column predicates and returns table and names."""
-        columns = [column] if isinstance(column, ColumnReference) else list(column)
-        if not columns:
-            raise ValueError("Column list cannot be empty.")
-        if not ColumnReference.all_bound(columns):
-            unbound = [col for col in columns if not col.is_bound()]
-            raise UnboundColumnError(f"Unbound columns detected: {unbound}")
-        if len({col.table.drop_alias() for col in columns}) > 1:
-            raise ValueError(f"Columns must belong to the same table. Got columns from tables: {columns}")
-        for col in columns:
-            self._lookup(col)  # strict: unknown columns fail loudly
-        return columns[0].table.full_name, {col.name for col in columns}
-
     # -- leaf lookups --------------------------------------------------------------------------------
 
     @override
@@ -438,6 +395,49 @@ class StaticSchema(DatabaseSchema):
     def is_nullable(self, column: ColumnReference) -> bool:
         return self._lookup(column).nullable
 
+    # -- helpers -------------------------------------------------------------------------------------
+
+    def _require_columns(self, table: str, columns: Iterable[str]) -> None:
+        if table not in self._spec:
+            raise ValueError(f"Unknown table '{table}'")
+        known = {spec.name for spec in self._spec[table]}
+        for column in columns:
+            if column not in known:
+                raise ValueError(f"Unknown column '{table}.{column}'")
+
+    def _table_name(self, table: TableReference | str) -> str:
+        return table if isinstance(table, str) else table.full_name
+
+    def _known_table(self, table: TableReference | str) -> tuple[str, TableReference]:
+        """Normalizes `table` (dropping any alias) and checks that it exists."""
+        reference = table.drop_alias() if isinstance(table, TableReference) else TableReference(table)
+        if reference.full_name not in self._spec:
+            raise KeyError(f"Unknown table '{reference}'")
+        return reference.full_name, reference
+
+    def _lookup(self, column: ColumnReference) -> column_spec:
+        table = self._table_name(column.table) if column.table is not None else None
+        if table is None or table not in self._spec:
+            raise KeyError(f"Unknown table for column '{column}'")
+        for spec in self._spec[table]:
+            if spec.name == column.name:
+                return spec
+        raise KeyError(f"Unknown column '{column}'")
+
+    def _column_set(self, column: ColumnReference | Iterable[ColumnReference]) -> tuple[str, set[str]]:
+        """Applies the argument checks of the production multi-column predicates and returns table and names."""
+        columns = [column] if isinstance(column, ColumnReference) else list(column)
+        if not columns:
+            raise ValueError("Column list cannot be empty.")
+        if not ColumnReference.all_bound(columns):
+            unbound = [col for col in columns if not col.is_bound()]
+            raise UnboundColumnError(f"Unbound columns detected: {unbound}")
+        if len({col.table.drop_alias() for col in columns}) > 1:
+            raise ValueError(f"Columns must belong to the same table. Got columns from tables: {columns}")
+        for col in columns:
+            self._lookup(col)  # strict: unknown columns fail loudly
+        return columns[0].table.full_name, {col.name for col in columns}
+
 
 class _SchemaOnlyDatabase(Database):
     """Placeholder `Database` satisfying `DatabaseSchema.__init__`.
@@ -451,14 +451,16 @@ class _SchemaOnlyDatabase(Database):
         self._schema = schema
 
     @override
+    def __hash__(self) -> int:
+        return hash(id(self))
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return self is other
+
+    @override
     def schema(self) -> DatabaseSchema:
         return self._schema
-
-    def _unsupported(self, what: str):
-        raise UnexpectedQueryError(
-            f"StaticSchema answers from its spec and has no database behind it, but {what} was requested. "
-            "Use FakeDatabase if the code under test needs a real Database handle."
-        )
 
     @override
     def statistics(self) -> StatisticsCatalog:
@@ -500,13 +502,11 @@ class _SchemaOnlyDatabase(Database):
     def close(self) -> None:
         return None
 
-    @override
-    def __hash__(self) -> int:
-        return hash(id(self))
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return self is other
+    def _unsupported(self, what: str):
+        raise UnexpectedQueryError(
+            f"StaticSchema answers from its spec and has no database behind it, but {what} was requested. "
+            "Use FakeDatabase if the code under test needs a real Database handle."
+        )
 
 
 class FakeStatistics(StatisticsCatalog):
@@ -534,11 +534,6 @@ class FakeStatistics(StatisticsCatalog):
         self._min_max = min_max or {}
         self._mcv = most_common_values or {}
         self._histograms = histograms or {}
-
-    @staticmethod
-    def _key(column: ColumnReference) -> str:
-        table = column.table.full_name if column.table is not None else "?"
-        return f"{table}.{column.name}"
 
     @override
     def total_rows(self, table: TableReference) -> Cardinality | None:
@@ -570,6 +565,11 @@ class FakeStatistics(StatisticsCatalog):
     @override
     def describe(self) -> jsondict:
         return {"kind": "fake"}
+
+    @staticmethod
+    def _key(column: ColumnReference) -> str:
+        table = column.table.full_name if column.table is not None else "?"
+        return f"{table}.{column.name}"
 
 
 class FakeHintService(HintService):
@@ -636,11 +636,6 @@ class FakeOptimizer(OptimizerInterface):
         self._cost = cost if cost is not None else Cost(0.0)
         self.requests: list[SqlQuery | str] = []
 
-    def _require_plan(self) -> QueryPlan:
-        if self._plan is None:
-            raise UnexpectedQueryError("FakeOptimizer was asked for a plan but none was configured.")
-        return self._plan
-
     @override
     def query_plan(self, query: SqlQuery | str) -> QueryPlan:
         self.requests.append(query)
@@ -666,6 +661,11 @@ class FakeOptimizer(OptimizerInterface):
     def cost_estimate(self, query: SqlQuery | str) -> Cost:
         self.requests.append(query)
         return self._cost
+
+    def _require_plan(self) -> QueryPlan:
+        if self._plan is None:
+            raise UnexpectedQueryError("FakeOptimizer was asked for a plan but none was configured.")
+        return self._plan
 
 
 @dataclass
@@ -710,7 +710,6 @@ class FakeDatabase(Database):
     strict: bool = True
     name: str = "fake"
     version: str = "1.0.0"
-
     executed_queries: list[str] = field(default_factory=list, init=False)
     closed: bool = field(default=False, init=False)
     reset_count: int = field(default=0, init=False)
@@ -723,6 +722,14 @@ class FakeDatabase(Database):
         self._optimizer = self.optimizer_interface or FakeOptimizer()
         self._cursor = self.cursor_double or ScriptedCursor(strict=self.strict)
         self._results = {_normalize(k): v for k, v in (self.results or {}).items()}
+
+    @override
+    def __hash__(self) -> int:
+        return hash(id(self))
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return self is other
 
     @override
     def schema(self) -> DatabaseSchema:
@@ -796,11 +803,3 @@ class FakeDatabase(Database):
     @override
     def close(self) -> None:
         self.closed = True
-
-    @override
-    def __hash__(self) -> int:
-        return hash(id(self))
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return self is other

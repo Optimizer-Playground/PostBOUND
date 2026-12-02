@@ -179,15 +179,19 @@ class PostgresSetting(str):
         The setting's current or desired value
     """
 
-    def __init__(self, parameter: str, value: object) -> None:
-        self._param = parameter
-        self._val = value
-
     def __new__(cls, parameter: str, value: object):
         value = "on" if value is True else "off" if value is False else value
         return super().__new__(cls, f"SET {parameter} = '{value}';")
 
+    def __init__(self, parameter: str, value: object) -> None:
+        self._param = parameter
+        self._val = value
+
     __match_args__ = ("parameter", "value")
+
+    @override
+    def __getnewargs__(self):
+        return (self.parameter, self.value)
 
     @property
     def parameter(self) -> str:
@@ -225,10 +229,6 @@ class PostgresSetting(str):
             The new setting
         """
         return PostgresSetting(self.parameter, value)
-
-    @override
-    def __getnewargs__(self):
-        return (self.parameter, self.value)
 
 
 class PostgresConfiguration(collections.UserString):
@@ -392,16 +392,6 @@ class PostgresConfiguration(collections.UserString):
         """
         return dict(self._settings)
 
-    def _format(self) -> str:
-        """Provides the string representation of the configuration.
-
-        Returns
-        -------
-        str
-            The string representation
-        """
-        return "\n".join([str(setting) for setting in self.settings])
-
     @override
     def __getitem__(self, index):
         if isinstance(index, str):
@@ -413,3 +403,13 @@ class PostgresConfiguration(collections.UserString):
             value = PostgresSetting(key, value)
         self._settings[key] = value
         self.data = self._format()
+
+    def _format(self) -> str:
+        """Provides the string representation of the configuration.
+
+        Returns
+        -------
+        str
+            The string representation
+        """
+        return "\n".join([str(setting) for setting in self.settings])

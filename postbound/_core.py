@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import functools
 import math
 import re
 from collections.abc import Collection, Iterable, Sequence
@@ -96,6 +97,92 @@ class Cardinality(Number):
     __slots__ = ("_inf", "_nan", "_valid", "_value")
     __match_args__ = ("raw_value",)
 
+    def __json__(self) -> jsondict:
+        return float(self)
+
+    def __lt__(self, other: SupportsFloat | SupportsIndex) -> bool:
+        if self._nan or self._inf:
+            return False
+
+        match other:
+            case Cardinality(otherval):
+                return self._value < otherval
+            case int() | float():
+                return self._value < other
+
+        return NotImplemented
+
+    def __le__(self, other: SupportsFloat | SupportsIndex) -> bool:
+        if self._nan:
+            return False
+        if self._inf:
+            return math.isinf(other)
+
+        match other:
+            case Cardinality(otherval):
+                return self._value <= otherval
+            case int() | float():
+                return self._value <= other
+
+        return NotImplemented
+
+    def __gt__(self, other: SupportsFloat | SupportsIndex) -> bool:
+        if self._nan:
+            return False
+        if self._inf:
+            return not math.isinf(other)
+
+        match other:
+            case Cardinality(otherval):
+                return self._value > otherval
+            case int() | float():
+                return self._value > other
+
+        return NotImplemented
+
+    def __ge__(self, other: SupportsFloat | SupportsIndex) -> bool:
+        if self._nan:
+            return False
+        if self._inf:
+            return True
+
+        match other:
+            case Cardinality(otherval):
+                return self._value >= otherval
+            case int() | float():
+                return self._value >= other
+
+        return NotImplemented
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        match other:
+            case Cardinality():
+                if self._nan:
+                    return other._nan
+                if self._inf:
+                    return other._inf
+                if other._nan or other._inf:
+                    return False
+                return self._value == other._value
+
+            case int():
+                return self._valid and self.value == other
+
+            case float():
+                if self._nan and math.isnan(other):
+                    return True
+                if self._inf and math.isinf(other):
+                    return True
+                return self._valid and self._value == other
+
+        return NotImplemented
+
+    @override
+    def __hash__(self) -> int:
+        # There is no need to hash _valid, since it is directly derived from _nan and _inf
+        return hash(self.raw_value)
+
     @property
     def value(self) -> int:
         """Get the value wrapped by this cardinality instance. If the cardinality is invalid, a `StateError` is raised."""
@@ -152,9 +239,6 @@ class Cardinality(Number):
         for invalid cardinalities. Instead, it returns *NaN* for unknown cardinalities and *inf* for infinite
         cardinalities.
         """
-        return float(self)
-
-    def __json__(self) -> jsondict:
         return float(self)
 
     def __bool__(self) -> bool:
@@ -322,60 +406,6 @@ class Cardinality(Number):
             return Cardinality(float(other))
         return Cardinality(float(other) % self.value)
 
-    def __lt__(self, other: SupportsFloat | SupportsIndex) -> bool:
-        if self._nan or self._inf:
-            return False
-
-        match other:
-            case Cardinality(otherval):
-                return self._value < otherval
-            case int() | float():
-                return self._value < other
-
-        return NotImplemented
-
-    def __le__(self, other: SupportsFloat | SupportsIndex) -> bool:
-        if self._nan:
-            return False
-        if self._inf:
-            return math.isinf(other)
-
-        match other:
-            case Cardinality(otherval):
-                return self._value <= otherval
-            case int() | float():
-                return self._value <= other
-
-        return NotImplemented
-
-    def __gt__(self, other: SupportsFloat | SupportsIndex) -> bool:
-        if self._nan:
-            return False
-        if self._inf:
-            return not math.isinf(other)
-
-        match other:
-            case Cardinality(otherval):
-                return self._value > otherval
-            case int() | float():
-                return self._value > other
-
-        return NotImplemented
-
-    def __ge__(self, other: SupportsFloat | SupportsIndex) -> bool:
-        if self._nan:
-            return False
-        if self._inf:
-            return True
-
-        match other:
-            case Cardinality(otherval):
-                return self._value >= otherval
-            case int() | float():
-                return self._value >= other
-
-        return NotImplemented
-
     def __float__(self) -> float:
         if self._nan:
             return math.nan
@@ -396,35 +426,6 @@ class Cardinality(Number):
         if self._inf:
             return complex(math.inf)
         return complex(float(self.value))
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        match other:
-            case Cardinality():
-                if self._nan:
-                    return other._nan
-                if self._inf:
-                    return other._inf
-                if other._nan or other._inf:
-                    return False
-                return self._value == other._value
-
-            case int():
-                return self._valid and self.value == other
-
-            case float():
-                if self._nan and math.isnan(other):
-                    return True
-                if self._inf and math.isinf(other):
-                    return True
-                return self._valid and self._value == other
-
-        return NotImplemented
-
-    @override
-    def __hash__(self) -> int:
-        # There is no need to hash _valid, since it is directly derived from _nan and _inf
-        return hash(self.raw_value)
 
     @override
     def __repr__(self) -> str:
@@ -829,6 +830,42 @@ class TableReference:
     )
     __match_args__ = ("full_name", "alias", "virtual", "schema", "catalog")
 
+    def __json__(self) -> object:
+        return {
+            "full_name": self._full_name,
+            "alias": self._alias,
+            "virtual": self._virtual,
+            "schema": self._schema,
+            "catalog": self._catalog,
+        }
+
+    def __lt__(self, other: object) -> bool:
+        if not isinstance(other, TableReference):
+            return NotImplemented
+        return self._normalized_identifier < other._normalized_identifier
+
+    @override
+    def __hash__(self) -> int:
+        return self._hash_val
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self._normalized_full_name == other._normalized_full_name
+            and self._normalized_alias == other._normalized_alias
+            and self._normalized_schema == other._normalized_schema
+            and self._normalized_catalog == other._normalized_catalog
+        )
+
+    @override
+    def __reduce__(self) -> tuple:
+        # virtual, schema and catalog are keyword-only parameters, but __reduce__ can only supply positional arguments.
+        # Binding them with a partial keeps the pickle free of any derived state (most importantly the hash value,
+        # which is salted per interpreter session) and works for all pickle protocols.
+        factory = functools.partial(self.__class__, virtual=self._virtual, schema=self._schema, catalog=self._catalog)
+        return (factory, (self._full_name, self._alias))
+
     @property
     def full_name(self) -> str:
         """Get the full name of this table. If empty, alias is guaranteed to be set.
@@ -1050,34 +1087,6 @@ class TableReference:
         catalog = self._catalog if catalog is None else catalog
         return TableReference(full_name, alias, virtual=virtual, schema=schema, catalog=catalog)
 
-    def __json__(self) -> object:
-        return {
-            "full_name": self._full_name,
-            "alias": self._alias,
-            "virtual": self._virtual,
-            "schema": self._schema,
-            "catalog": self._catalog,
-        }
-
-    def __lt__(self, other: object) -> bool:
-        if not isinstance(other, TableReference):
-            return NotImplemented
-        return self._normalized_identifier < other._normalized_identifier
-
-    @override
-    def __hash__(self) -> int:
-        return self._hash_val
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self._normalized_full_name == other._normalized_full_name
-            and self._normalized_alias == other._normalized_alias
-            and self._normalized_schema == other._normalized_schema
-            and self._normalized_catalog == other._normalized_catalog
-        )
-
     @override
     def __repr__(self) -> str:
         return (
@@ -1150,6 +1159,101 @@ class ColumnReference:
     BoundColumnReference : A subclass of `ColumnReference` that is always bound to a valid table.
     """
 
+    @overload
+    def __new__(cls, name: str) -> ColumnReference: ...
+
+    @overload
+    def __new__(cls, name: str, table: TableReference) -> BoundColumnReference: ...
+
+    @overload
+    def __new__(cls, name: str, table: Literal[None]) -> ColumnReference: ...
+
+    def __new__(cls, name: str, table: TableReference | None = None) -> ColumnReference:
+        if cls is not ColumnReference or table is None:
+            return super().__new__(cls)
+        return BoundColumnReference(name, table)
+
+    def __init__(self, name: str, table: TableReference | None = None) -> None:
+        if not name:
+            raise ValueError("Column name is required")
+        self._name = name
+        self._table = table
+        self._normalized_name = normalize(self._name)
+        self._hash_val = hash((self._normalized_name, self._table))
+
+        if self._table:
+            self._sql_repr = f"{quote(self._table.identifier())}.{quote(self._name)}"
+        else:
+            self._sql_repr = quote(self._name)
+
+    __slots__ = (
+        "_hash_val",
+        "_name",
+        "_normalized_name",
+        "_sql_repr",
+        "_table",
+    )
+    __match_args__ = ("name", "table")
+
+    def __json__(self) -> object:
+        return {"column": self._name, "table": self._table}
+
+    def __lt__(self, other: object) -> bool:
+        if not isinstance(other, ColumnReference):
+            return NotImplemented
+        if self.table == other.table:
+            return self._normalized_name < other._normalized_name
+        if not self.table:
+            return True
+        if not other.table:
+            return False
+        return self.table < other.table
+
+    @override
+    def __hash__(self) -> int:
+        return self._hash_val
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, (ColumnReference, BoundColumnReference))
+            and self._normalized_name == other._normalized_name
+            and self.table == other.table
+        )
+
+    def __copy__(self) -> ColumnReference:
+        return ColumnReference(self.name, self.table)
+
+    def __deepcopy__(self, memo: dict) -> ColumnReference:
+        tab = copy.deepcopy(self.table, memo)
+        return ColumnReference(str(self.name), tab)
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._name, self._table))
+
+    @property
+    def name(self) -> str:
+        """Get the name of this column. This is guaranteed to be set and will never be empty
+
+        Returns
+        -------
+        str
+            The name
+        """
+        return self._name
+
+    @property
+    def table(self) -> TableReference | None:
+        """Get the table to which this column belongs, if specified.
+
+        Returns
+        -------
+        Optional[TableReference]
+            The table or *None*. The table can be an arbitrary reference, i.e. virtual or physical.
+        """
+        return self._table
+
     @staticmethod
     def create(column: str, *, table: str) -> BoundColumnReference:
         """Shortcut method to create a column along with its table."""
@@ -1211,64 +1315,6 @@ class ColumnReference:
         This method expands `assert_bound` to different collections of columns.
         """
         return all(col.is_bound() for col in cols)
-
-    def __init__(self, name: str, table: TableReference | None = None) -> None:
-        if not name:
-            raise ValueError("Column name is required")
-        self._name = name
-        self._table = table
-        self._normalized_name = normalize(self._name)
-        self._hash_val = hash((self._normalized_name, self._table))
-
-        if self._table:
-            self._sql_repr = f"{quote(self._table.identifier())}.{quote(self._name)}"
-        else:
-            self._sql_repr = quote(self._name)
-
-    @overload
-    def __new__(cls, name: str) -> ColumnReference: ...
-
-    @overload
-    def __new__(cls, name: str, table: TableReference) -> BoundColumnReference: ...
-
-    @overload
-    def __new__(cls, name: str, table: Literal[None]) -> ColumnReference: ...
-
-    def __new__(cls, name: str, table: TableReference | None = None) -> ColumnReference:
-        if cls is not ColumnReference or table is None:
-            return super().__new__(cls)
-        return BoundColumnReference(name, table)
-
-    __slots__ = (
-        "_hash_val",
-        "_name",
-        "_normalized_name",
-        "_sql_repr",
-        "_table",
-    )
-    __match_args__ = ("name", "table")
-
-    @property
-    def name(self) -> str:
-        """Get the name of this column. This is guaranteed to be set and will never be empty
-
-        Returns
-        -------
-        str
-            The name
-        """
-        return self._name
-
-    @property
-    def table(self) -> TableReference | None:
-        """Get the table to which this column belongs, if specified.
-
-        Returns
-        -------
-        Optional[TableReference]
-            The table or *None*. The table can be an arbitrary reference, i.e. virtual or physical.
-        """
-        return self._table
 
     def is_bound(self) -> bool:
         """Checks, whether this column is bound to a table.
@@ -1342,43 +1388,6 @@ class ColumnReference:
         unaliased = self.table.drop_alias()
         return self.bind_to(unaliased)
 
-    def __json__(self) -> object:
-        return {"column": self._name, "table": self._table}
-
-    def __lt__(self, other: object) -> bool:
-        if not isinstance(other, ColumnReference):
-            return NotImplemented
-        if self.table == other.table:
-            return self._normalized_name < other._normalized_name
-        if not self.table:
-            return True
-        if not other.table:
-            return False
-        return self.table < other.table
-
-    @override
-    def __hash__(self) -> int:
-        return self._hash_val
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, (ColumnReference, BoundColumnReference))
-            and self._normalized_name == other._normalized_name
-            and self.table == other.table
-        )
-
-    def __copy__(self) -> ColumnReference:
-        return ColumnReference(self.name, self.table)
-
-    def __deepcopy__(self, memo: dict) -> ColumnReference:
-        tab = copy.deepcopy(self.table, memo)
-        return ColumnReference(str(self.name), tab)
-
-    @override
-    def __reduce__(self) -> tuple:
-        return (self.__class__, (self._name, self._table))
-
     @override
     def __repr__(self) -> str:
         return f"ColumnReference(name='{self.name}', table={self.table!r})"
@@ -1401,6 +1410,10 @@ class BoundColumnReference(ColumnReference):
 
     __match_args__ = ("name", "table")
 
+    __lt__ = ColumnReference.__lt__
+    __hash__ = ColumnReference.__hash__
+    __eq__ = ColumnReference.__eq__
+
     @property
     @override
     def table(self) -> TableReference:
@@ -1415,9 +1428,6 @@ class BoundColumnReference(ColumnReference):
     def drop_table_alias(self) -> BoundColumnReference:
         return super().drop_table_alias()  # type: ignore
 
-    __lt__ = ColumnReference.__lt__
-    __hash__ = ColumnReference.__hash__
-    __eq__ = ColumnReference.__eq__
     __repr__ = ColumnReference.__repr__
     __str__ = ColumnReference.__str__
 

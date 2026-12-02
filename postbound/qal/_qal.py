@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import collections
+import functools
 import itertools
 import numbers
 import warnings
@@ -184,6 +185,22 @@ class SqlExpression(ABC):
 
     __slots__ = ("_hash_val",)
 
+    def __json__(self) -> jsondict:
+        return {
+            "node_type": "expression",
+            "tables": self.tables(),
+            "expression": str(self),
+        }
+
+    @override
+    def __hash__(self) -> int:
+        return self._hash_val
+
+    @abstractmethod
+    @override
+    def __eq__(self, other) -> bool:
+        raise NotImplementedError
+
     @abstractmethod
     def tables(self) -> set[TableReference]:
         """Provides all tables that are accessed by this expression.
@@ -249,22 +266,6 @@ class SqlExpression(ABC):
         """
         raise NotImplementedError
 
-    def __json__(self) -> jsondict:
-        return {
-            "node_type": "expression",
-            "tables": self.tables(),
-            "expression": str(self),
-        }
-
-    @override
-    def __hash__(self) -> int:
-        return self._hash_val
-
-    @abstractmethod
-    @override
-    def __eq__(self, other) -> bool:
-        raise NotImplementedError
-
     @override
     def __repr__(self) -> str:
         return str(self)
@@ -307,6 +308,16 @@ class StaticValueExpression(SqlExpression, Generic[T]):
     __slots__ = ("_value",)
     __match_args__ = ("value",)
 
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._value,))
+
+    __hash__ = SqlExpression.__hash__
+
+    @override
+    def __eq__(self, other) -> bool:
+        return isinstance(other, type(self)) and self.value == other.value
+
     @property
     def value(self) -> T:
         """Get the value.
@@ -342,12 +353,6 @@ class StaticValueExpression(SqlExpression, Generic[T]):
     def accept_visitor(self, visitor: SqlExpressionVisitor[VisitorResult], *args, **kwargs) -> VisitorResult:
         return visitor.visit_static_value_expr(self, *args, **kwargs)
 
-    __hash__ = SqlExpression.__hash__
-
-    @override
-    def __eq__(self, other) -> bool:
-        return isinstance(other, type(self)) and self.value == other.value
-
     @override
     def __str__(self) -> str:
         if self.value is None:
@@ -376,6 +381,16 @@ class StarExpression(SqlExpression):
 
     __slots__ = ("_table",)
     __match_args__ = ("from_table",)
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (functools.partial(self.__class__, from_table=self._table), ())
+
+    __hash__ = SqlExpression.__hash__
+
+    @override
+    def __eq__(self, other) -> bool:
+        return isinstance(other, type(self)) and self._table == other._table
 
     @property
     def from_table(self) -> TableReference | None:
@@ -411,12 +426,6 @@ class StarExpression(SqlExpression):
     @override
     def accept_visitor(self, visitor: SqlExpressionVisitor[VisitorResult], *args, **kwargs) -> VisitorResult:
         return visitor.visit_star_expr(self, *args, **kwargs)
-
-    __hash__ = SqlExpression.__hash__
-
-    @override
-    def __eq__(self, other) -> bool:
-        return isinstance(other, type(self)) and self._table == other._table
 
     @override
     def __str__(self) -> str:
@@ -488,6 +497,25 @@ class CastExpression(SqlExpression):
         "array_type",
     )
 
+    @override
+    def __reduce__(self) -> tuple:
+        return (
+            functools.partial(self.__class__, type_params=self._type_params, array_type=self._array_type),
+            (self._casted_expression, self._target_type),
+        )
+
+    __hash__ = SqlExpression.__hash__
+
+    @override
+    def __eq__(self, other) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self.casted_expression == other.casted_expression
+            and self.target_type == other.target_type
+            and self.type_params == other.type_params
+            and self.array_type == other.array_type
+        )
+
     @property
     def casted_expression(self) -> SqlExpression:
         """Get the expression that is being casted.
@@ -551,18 +579,6 @@ class CastExpression(SqlExpression):
     @override
     def accept_visitor(self, visitor: SqlExpressionVisitor[VisitorResult], *args, **kwargs) -> VisitorResult:
         return visitor.visit_cast_expr(self, *args, **kwargs)
-
-    __hash__ = SqlExpression.__hash__
-
-    @override
-    def __eq__(self, other) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self.casted_expression == other.casted_expression
-            and self.target_type == other.target_type
-            and self.type_params == other.type_params
-            and self.array_type == other.array_type
-        )
 
     @override
     def __str__(self) -> str:
@@ -629,6 +645,21 @@ class MathExpression(SqlExpression):
 
     __slots__ = ("_lhs", "_operator", "_rhs")
     __match_args__ = ("operator", "lhs", "rhs")
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._operator, self._lhs, self._rhs))
+
+    __hash__ = SqlExpression.__hash__
+
+    @override
+    def __eq__(self, other) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self._operator == other._operator
+            and self._lhs == other._lhs
+            and self._rhs == other._rhs
+        )
 
     @property
     def operator(self) -> MathOperator:
@@ -714,17 +745,6 @@ class MathExpression(SqlExpression):
 
         return strict_brackets or pretty_brackets
 
-    __hash__ = SqlExpression.__hash__
-
-    @override
-    def __eq__(self, other) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self._operator == other._operator
-            and self._lhs == other._lhs
-            and self._rhs == other._rhs
-        )
-
     @override
     def __str__(self) -> str:
         if not self._rhs:
@@ -762,6 +782,16 @@ class ColumnExpression(SqlExpression):
     __slots__ = ("_column",)
     __match_args__ = ("column",)
 
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._column,))
+
+    __hash__ = SqlExpression.__hash__
+
+    @override
+    def __eq__(self, other) -> bool:
+        return isinstance(other, type(self)) and self.column == other.column
+
     @property
     def column(self) -> ColumnReference:
         """Get the column that is wrapped by this expression.
@@ -794,12 +824,6 @@ class ColumnExpression(SqlExpression):
     @override
     def accept_visitor(self, visitor: SqlExpressionVisitor[VisitorResult], *args, **kwargs) -> VisitorResult:
         return visitor.visit_column_expr(self)
-
-    __hash__ = SqlExpression.__hash__
-
-    @override
-    def __eq__(self, other) -> bool:
-        return isinstance(other, type(self)) and self.column == other.column
 
     @override
     def __str__(self) -> str:
@@ -970,6 +994,28 @@ class FunctionExpression(SqlExpression):
         "filter_where",
     )
 
+    @override
+    def __reduce__(self) -> tuple:
+        return (
+            functools.partial(
+                self.__class__, keyword_args=self._kw_args, distinct=self._distinct, filter_where=self._filter_expr
+            ),
+            (self._function, self._arguments),
+        )
+
+    __hash__ = SqlExpression.__hash__
+
+    @override
+    def __eq__(self, other) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self.function == other.function
+            and self.arguments == other.arguments
+            and self.keyword_args == other.keyword_args
+            and self.distinct == other.distinct
+            and self.filter_where == other.filter_where
+        )
+
     @property
     def function(self) -> str:
         """Get the function name.
@@ -1078,19 +1124,6 @@ class FunctionExpression(SqlExpression):
     def accept_visitor(self, visitor: SqlExpressionVisitor[VisitorResult], *args, **kwargs) -> VisitorResult:
         return visitor.visit_function_expr(self, *args, **kwargs)
 
-    __hash__ = SqlExpression.__hash__
-
-    @override
-    def __eq__(self, other) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self.function == other.function
-            and self.arguments == other.arguments
-            and self.keyword_args == other.keyword_args
-            and self.distinct == other.distinct
-            and self.filter_where == other.filter_where
-        )
-
     @override
     def __str__(self) -> str:
         args_str = ", ".join(str(arg) for arg in self._arguments)
@@ -1142,6 +1175,16 @@ class ArrayExpression(SqlExpression):
     __slots__ = ("_elements",)
     __match_args__ = ("elements",)
 
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._elements,))
+
+    __hash__ = SqlExpression.__hash__
+
+    @override
+    def __eq__(self, other) -> bool:
+        return isinstance(other, type(self)) and self.elements == other.elements
+
     @property
     def elements(self) -> Sequence[SqlExpression]:
         """Get the elements of the array."""
@@ -1166,12 +1209,6 @@ class ArrayExpression(SqlExpression):
     @override
     def accept_visitor(self, visitor: SqlExpressionVisitor[VisitorResult], *args, **kwargs) -> VisitorResult:
         return visitor.visit_array_expr(self, *args, **kwargs)
-
-    __hash__ = SqlExpression.__hash__
-
-    @override
-    def __eq__(self, other) -> bool:
-        return isinstance(other, type(self)) and self.elements == other.elements
 
     @override
     def __str__(self) -> str:
@@ -1230,6 +1267,27 @@ class ArrayAccessExpression(FunctionExpression):
 
     __slots__ = ("_array", "_hash_val", "_idx", "_lower_idx", "_upper_idx")
     __match_args__ = ("array", "index", "lower_index", "upper_index")
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (
+            functools.partial(self.__class__, idx=self._idx, lower_idx=self._lower_idx, upper_idx=self._upper_idx),
+            (self._array,),
+        )
+
+    @override
+    def __eq__(self, other):
+        return (
+            isinstance(other, type(self))
+            and self._array == other._array
+            and self._idx == other._idx
+            and self._lower_idx == other._lower_idx
+            and self._upper_idx == other._upper_idx
+        )
+
+    @override
+    def __hash__(self):
+        return self._hash_val
 
     @property
     def array(self) -> SqlExpression:
@@ -1296,20 +1354,6 @@ class ArrayAccessExpression(FunctionExpression):
         return visitor.visit_array_access_expr(self, *args, **kwargs)
 
     @override
-    def __eq__(self, other):
-        return (
-            isinstance(other, type(self))
-            and self._array == other._array
-            and self._idx == other._idx
-            and self._lower_idx == other._lower_idx
-            and self._upper_idx == other._upper_idx
-        )
-
-    @override
-    def __hash__(self):
-        return self._hash_val
-
-    @override
     def __str__(self) -> str:
         if self._idx is not None:
             index_str = f"[{self._idx}]"
@@ -1348,6 +1392,16 @@ class SubqueryExpression(SqlExpression):
     __slots__ = ("_query",)
     __match_args__ = ("query",)
 
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._query,))
+
+    __hash__ = SqlExpression.__hash__
+
+    @override
+    def __eq__(self, other) -> bool:
+        return isinstance(other, type(self)) and self._query == other._query
+
     @property
     def query(self) -> SqlQuery:
         """The (sub)query that is wrapped by this expression.
@@ -1378,12 +1432,6 @@ class SubqueryExpression(SqlExpression):
     @override
     def accept_visitor(self, visitor: SqlExpressionVisitor[VisitorResult], *args, **kwargs) -> VisitorResult:
         return visitor.visit_subquery_expr(self, *args, **kwargs)
-
-    __hash__ = SqlExpression.__hash__
-
-    @override
-    def __eq__(self, other) -> bool:
-        return isinstance(other, type(self)) and self._query == other._query
 
     @override
     def __str__(self) -> str:
@@ -1447,6 +1495,30 @@ class WindowExpression(SqlExpression):
         "ordering",
         "filter_condition",
     )
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (
+            functools.partial(
+                self.__class__,
+                partitioning=self._partitioning,
+                ordering=self._ordering,
+                filter_condition=self._filter_condition,
+            ),
+            (self._window_function,),
+        )
+
+    __hash__ = SqlExpression.__hash__
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self.window_function == other.window_function
+            and self.partitioning == other.partitioning
+            and self.ordering == other.ordering
+            and self.filter_condition == other.filter_condition
+        )
 
     @property
     def window_function(self) -> FunctionExpression:
@@ -1522,18 +1594,6 @@ class WindowExpression(SqlExpression):
     def accept_visitor(self, visitor: SqlExpressionVisitor[VisitorResult], *args, **kwargs) -> VisitorResult:
         return visitor.visit_window_expr(self)
 
-    __hash__ = SqlExpression.__hash__
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self.window_function == other.window_function
-            and self.partitioning == other.partitioning
-            and self.ordering == other.ordering
-            and self.filter_condition == other.filter_condition
-        )
-
     @override
     def __str__(self) -> str:
         filter_str = f" FILTER (WHERE {self.filter_condition})" if self.filter_condition else ""
@@ -1584,6 +1644,24 @@ class CaseExpression(SqlExpression):
 
     __slots__ = ("_cases", "_else_expr", "_simple_expr")
     __match_args__ = ("cases", "simple_expression", "else_expression")
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (
+            functools.partial(self.__class__, simple_expr=self._simple_expr, else_expr=self._else_expr),
+            (self._cases,),
+        )
+
+    __hash__ = SqlExpression.__hash__
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self.cases == other.cases
+            and self.simple_expression == other.simple_expression
+            and self.else_expression == other.else_expression
+        )
 
     @property
     def cases(self) -> Sequence[tuple[SqlExpression, SqlExpression]]:
@@ -1656,17 +1734,6 @@ class CaseExpression(SqlExpression):
             return f"({expression})"
         return str(expression)
 
-    __hash__ = SqlExpression.__hash__
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self.cases == other.cases
-            and self.simple_expression == other.simple_expression
-            and self.else_expression == other.else_expression
-        )
-
     @override
     def __str__(self) -> str:
         expression = f"{self.simple_expression} " if self.simple_expression else ""
@@ -1712,6 +1779,20 @@ class QuantifierExpression(SqlExpression):
     __slots__ = ("_expression", "_quantifier")
     __match_args__ = ("expression", "quantifier")
 
+    @override
+    def __reduce__(self) -> tuple:
+        return (functools.partial(self.__class__, quantifier=self._quantifier), (self._expression,))
+
+    __hash__ = SqlExpression.__hash__
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self.expression == other.expression
+            and self.quantifier == other.quantifier
+        )
+
     @property
     def expression(self) -> SqlExpression:
         """Get the expression that is being compared.
@@ -1745,16 +1826,6 @@ class QuantifierExpression(SqlExpression):
     @override
     def accept_visitor(self, visitor: SqlExpressionVisitor[VisitorResult], *args, **kwargs) -> VisitorResult:
         return visitor.visit_quantifier_expr(self, *args, **kwargs)
-
-    __hash__ = SqlExpression.__hash__
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self.expression == other.expression
-            and self.quantifier == other.quantifier
-        )
 
     @override
     def __str__(self) -> str:
@@ -2223,6 +2294,23 @@ class AbstractPredicate(SqlExpression, ABC):
     def __init__(self, hash_val: int) -> None:
         super().__init__(hash_val)
 
+    @override
+    def __json__(self) -> jsondict:
+        return {
+            "node_type": "predicate",
+            "tables": self.tables(),
+            "predicate": str(self),
+        }
+
+    @override
+    def __hash__(self) -> int:
+        return self._hash_val
+
+    @abstractmethod
+    @override
+    def __eq__(self, other: object) -> bool:
+        raise NotImplementedError
+
     @abstractmethod
     def is_compound(self) -> bool:
         """Checks, whether this predicate combines the evaluation of other predicates to compute the overall evaluation.
@@ -2570,23 +2658,6 @@ class AbstractPredicate(SqlExpression, ABC):
             raise NoFilterPredicateError(self)
 
     @override
-    def __json__(self) -> jsondict:
-        return {
-            "node_type": "predicate",
-            "tables": self.tables(),
-            "predicate": str(self),
-        }
-
-    @override
-    def __hash__(self) -> int:
-        return self._hash_val
-
-    @abstractmethod
-    @override
-    def __eq__(self, other: object) -> bool:
-        raise NotImplementedError
-
-    @override
     def __repr__(self) -> str:
         return str(self)
 
@@ -2605,6 +2676,8 @@ class BasePredicate(AbstractPredicate, ABC):
     def __init__(self, hash_val: int) -> None:
         super().__init__(hash_val)
 
+    __hash__ = AbstractPredicate.__hash__
+
     @override
     def is_compound(self) -> bool:
         return False
@@ -2612,8 +2685,6 @@ class BasePredicate(AbstractPredicate, ABC):
     @override
     def base_predicates(self) -> Iterable[BasePredicate]:
         return [self]
-
-    __hash__ = AbstractPredicate.__hash__
 
 
 class BinaryPredicate(BasePredicate):
@@ -2657,6 +2728,21 @@ class BinaryPredicate(BasePredicate):
 
     __slots__ = ("_lhs", "_operator", "_rhs")
     __match_args__ = ("operator", "lhs", "rhs")
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._operator, self._lhs, self._rhs))
+
+    __hash__ = AbstractPredicate.__hash__
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self._operator == other._operator
+            and self._lhs == other._lhs
+            and self._rhs == other._rhs
+        )
 
     @property
     def operator(self) -> BinaryOperator:
@@ -2732,17 +2818,6 @@ class BinaryPredicate(BasePredicate):
             return visitor.visit_binary_predicate(self, *args, **kwargs)
         return visitor.visit_predicate_expr(self, *args, **kwargs)
 
-    __hash__ = AbstractPredicate.__hash__
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self._operator == other._operator
-            and self._lhs == other._lhs
-            and self._rhs == other._rhs
-        )
-
     @override
     def __str__(self) -> str:
         return f"{self._lhs} {self.operator.value} {self._rhs}"
@@ -2806,6 +2881,21 @@ class BetweenPredicate(BasePredicate):
 
     __slots__ = ("_column", "_interval", "_lower", "_upper")
     __match_args__ = ("column", "lower", "upper")
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._column, (self._lower, self._upper)))
+
+    __hash__ = AbstractPredicate.__hash__
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self._column == other._column
+            and self._lower == other._lower
+            and self._upper == other._upper
+        )
 
     @property
     def operator(self) -> BinaryOperator:
@@ -2889,17 +2979,6 @@ class BetweenPredicate(BasePredicate):
             return visitor.visit_between_predicate(self, *args, **kwargs)
         return visitor.visit_predicate_expr(self, *args, **kwargs)
 
-    __hash__ = AbstractPredicate.__hash__
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self._column == other._column
-            and self._lower == other._lower
-            and self._upper == other._upper
-        )
-
     @override
     def __str__(self) -> str:
         return f"{self._column} BETWEEN {self._lower} AND {self._upper}"
@@ -2979,6 +3058,21 @@ class InPredicate(BasePredicate):
 
     __slots__ = ("_column", "_operator", "_values")
     __match_args__ = ("column", "values", "operator")
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (functools.partial(self.__class__, operator=self._operator), (self._column, self._values))
+
+    __hash__ = AbstractPredicate.__hash__
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self._column == other._column
+            and self._operator == other._operator
+            and set(self._values) == set(other._values)
+        )
 
     @property
     def operator(self) -> Literal[BinaryOperator.In, BinaryOperator.NotIn]:
@@ -3088,17 +3182,6 @@ class InPredicate(BasePredicate):
             vals = "(" + ", ".join(str(val) for val in self.values) + ")"
         return vals
 
-    __hash__ = AbstractPredicate.__hash__
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self._column == other._column
-            and self._operator == other._operator
-            and set(self._values) == set(other._values)
-        )
-
     @override
     def __str__(self) -> str:
         vals = self._stringify_values()
@@ -3163,6 +3246,16 @@ class UnaryPredicate(BasePredicate):
 
     __slots__ = ("_column", "_operation")
     __match_args__ = ("expression", "operator")
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._column, self._operation))
+
+    __hash__ = AbstractPredicate.__hash__
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, type(self)) and self.operator == other.operator and self.expression == other.expression
 
     @property
     def operator(self) -> UnaryOperator | None:
@@ -3240,12 +3333,6 @@ class UnaryPredicate(BasePredicate):
             return visitor.visit_unary_predicate(self, *args, **kwargs)
         return visitor.visit_predicate_expr(self, *args, **kwargs)
 
-    __hash__ = AbstractPredicate.__hash__
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, type(self)) and self.operator == other.operator and self.expression == other.expression
-
     @override
     def __str__(self) -> str:
         column = (
@@ -3300,6 +3387,44 @@ class CompoundPredicate(AbstractPredicate, ABC):
     ValueError
         If `operation` is a conjunction or a disjunction and less than 2 children are passed
     """
+
+    def __init__(
+        self,
+        operation: CompoundOperator,
+        children: Sequence[AbstractPredicate],
+    ) -> None:
+        if not children:
+            raise ValueError("Children must not be empty")
+        elif operation == CompoundOperator.Not and len(children) != 1:
+            raise ValueError("NOT predicates can only have one child predicate")
+        elif operation != CompoundOperator.Not and len(children) < 2:
+            raise ValueError("AND/OR predicates require at least two child predicates.")
+
+        self._operation = operation
+        self._children = tuple(children)
+
+        hash_val = hash((self._operation, self._children))
+        super().__init__(hash_val)
+
+    __slots__ = ("_children", "_operation")
+    __match_args__ = ("operation", "children")
+
+    __hash__ = AbstractPredicate.__hash__
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, type(self)) and self.operation == other.operation and self._children == other._children
+
+    @property
+    def operation(self) -> CompoundOperator:
+        """Get the operation used to combine the individual evaluations of the child predicates.
+
+        Returns
+        -------
+        CompoundOperator
+            The operation
+        """
+        return self._operation
 
     @staticmethod
     def create(operation: CompoundOperator, parts: Sequence[AbstractPredicate]) -> AbstractPredicate:
@@ -3421,38 +3546,6 @@ class CompoundPredicate(AbstractPredicate, ABC):
         """
         return NotPredicate(predicate)
 
-    def __init__(
-        self,
-        operation: CompoundOperator,
-        children: Sequence[AbstractPredicate],
-    ) -> None:
-        if not children:
-            raise ValueError("Children must not be empty")
-        elif operation == CompoundOperator.Not and len(children) != 1:
-            raise ValueError("NOT predicates can only have one child predicate")
-        elif operation != CompoundOperator.Not and len(children) < 2:
-            raise ValueError("AND/OR predicates require at least two child predicates.")
-
-        self._operation = operation
-        self._children = tuple(children)
-
-        hash_val = hash((self._operation, self._children))
-        super().__init__(hash_val)
-
-    __slots__ = ("_children", "_operation")
-    __match_args__ = ("operation", "children")
-
-    @property
-    def operation(self) -> CompoundOperator:
-        """Get the operation used to combine the individual evaluations of the child predicates.
-
-        Returns
-        -------
-        CompoundOperator
-            The operation
-        """
-        return self._operation
-
     # We don't specify child access here since the type depends on the specific operator:
     # NOT predicates have a single child, while AND/OR predicates have multiple children.
 
@@ -3506,12 +3599,6 @@ class CompoundPredicate(AbstractPredicate, ABC):
     def base_predicates(self) -> Iterable[AbstractPredicate]:
         return util.set_union(set(child.base_predicates()) for child in self._children)
 
-    __hash__ = AbstractPredicate.__hash__
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, type(self)) and self.operation == other.operation and self._children == other._children
-
 
 class AndPredicate(CompoundPredicate):
     """A conjunction of multiple (2 to n) child predicates."""
@@ -3520,6 +3607,10 @@ class AndPredicate(CompoundPredicate):
         super().__init__(CompoundOperator.And, children)
 
     __match_args__ = ("children",)
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._children,))
 
     @property
     def children(self) -> Sequence[AbstractPredicate]:
@@ -3559,6 +3650,10 @@ class OrPredicate(CompoundPredicate):
         super().__init__(CompoundOperator.Or, children)
 
     __match_args__ = ("children",)
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._children,))
 
     @property
     def children(self) -> Sequence[AbstractPredicate]:
@@ -3600,6 +3695,10 @@ class NotPredicate(CompoundPredicate):
 
     __slots__ = ("_child",)
     __match_args__ = ("child",)
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._child,))
 
     @property
     def child(self) -> AbstractPredicate:
@@ -4167,48 +4266,6 @@ class SimpleFilter(BasePredicate):
             raise ValueError(f"Could not simplify predicate {predicate}")
         return simplified
 
-    @staticmethod
-    def can_wrap(predicate: AbstractPredicate) -> bool:
-        """Checks, whether a specific predicate can be represented as a simplified view.
-
-        Parameters
-        ----------
-        predicate : AbstractPredicate
-            The predicate to check
-
-        Returns
-        -------
-        bool
-            Whether a representation as a simplified view is possible.
-        """
-        unwrapped = _attempt_filter_unwrap(predicate)
-        return unwrapped is not None
-
-    @staticmethod
-    def wrap_all(
-        predicates: Iterable[AbstractPredicate],
-    ) -> Sequence[SimpleFilter]:
-        """Transforms specific predicates into simplified views.
-
-        If individual predicates cannot be represented as views, they are ignored.
-
-        Parameters
-        ----------
-        predicates : Iterable[AbstractPredicate]
-            The predicates to represent as views. These can be arbitrary predicates, i.e. including
-            joins and complex filters.
-
-        Returns
-        -------
-        Sequence[SimpleFilter]
-            The simplified views for all predicates that can be represented this way. The sequence
-            of the views matches the sequence in the `predicates`. If the representation fails for
-            individual predicates, they simply do not appear in the result. Therefore, this sequence
-            may be empty if none of the predicates are valid  simplified views.
-        """
-        views: list[SimpleFilter | None] = [SimpleFilter.attempt_wrap(pred) for pred in predicates]
-        return [v for v in views if v is not None]
-
     def __init__(
         self,
         column: ColumnReference | AbstractPredicate,
@@ -4235,6 +4292,22 @@ class SimpleFilter(BasePredicate):
 
     __slots__ = ("_column", "_operation", "_predicate", "_value")
     __match_args__ = ("column", "operation", "value")
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (
+            functools.partial(self.__class__, predicate=self._predicate),
+            (self._column, self._operation, self._value),
+        )
+
+    __hash__ = AbstractPredicate.__hash__
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, SimpleFilter):
+            return self._predicate == other._predicate
+
+        return isinstance(other, type(self._predicate)) and self._predicate == other
 
     @property
     def column(self) -> ColumnReference:
@@ -4286,6 +4359,48 @@ class SimpleFilter(BasePredicate):
         """
         return self._value
 
+    @staticmethod
+    def can_wrap(predicate: AbstractPredicate) -> bool:
+        """Checks, whether a specific predicate can be represented as a simplified view.
+
+        Parameters
+        ----------
+        predicate : AbstractPredicate
+            The predicate to check
+
+        Returns
+        -------
+        bool
+            Whether a representation as a simplified view is possible.
+        """
+        unwrapped = _attempt_filter_unwrap(predicate)
+        return unwrapped is not None
+
+    @staticmethod
+    def wrap_all(
+        predicates: Iterable[AbstractPredicate],
+    ) -> Sequence[SimpleFilter]:
+        """Transforms specific predicates into simplified views.
+
+        If individual predicates cannot be represented as views, they are ignored.
+
+        Parameters
+        ----------
+        predicates : Iterable[AbstractPredicate]
+            The predicates to represent as views. These can be arbitrary predicates, i.e. including
+            joins and complex filters.
+
+        Returns
+        -------
+        Sequence[SimpleFilter]
+            The simplified views for all predicates that can be represented this way. The sequence
+            of the views matches the sequence in the `predicates`. If the representation fails for
+            individual predicates, they simply do not appear in the result. Therefore, this sequence
+            may be empty if none of the predicates are valid  simplified views.
+        """
+        views: list[SimpleFilter | None] = [SimpleFilter.attempt_wrap(pred) for pred in predicates]
+        return [v for v in views if v is not None]
+
     def unwrap(self) -> AbstractPredicate:
         """Get the original predicate that is represented by this view.
 
@@ -4332,15 +4447,6 @@ class SimpleFilter(BasePredicate):
         **kwargs,
     ) -> VisitorResult:
         return self._predicate.accept_visitor(visitor, *args, **kwargs)
-
-    __hash__ = AbstractPredicate.__hash__
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        if isinstance(other, SimpleFilter):
-            return self._predicate == other._predicate
-
-        return isinstance(other, type(self._predicate)) and self._predicate == other
 
     @override
     def __str__(self) -> str:
@@ -4473,6 +4579,53 @@ class SimpleJoin(BasePredicate):
             raise ValueError(f"Could not simplify join {predicate}")
         return simplified
 
+    def __init__(
+        self,
+        lhs: ColumnReference | AbstractPredicate,
+        rhs: ColumnReference | None = None,
+        *,
+        predicate: AbstractPredicate | None = None,
+    ) -> None:
+        if isinstance(lhs, AbstractPredicate):
+            predicate = lhs
+            lhs, rhs = _unwrap_join_or_raise(lhs)
+
+        if lhs is None or rhs is None or predicate is None:
+            raise ValueError("None of lhs, rhs, and predicate may be None")
+
+        self._lhs = lhs
+        self._rhs = rhs
+        self._predicate = predicate
+
+        hash_val = hash((lhs, rhs))
+        super().__init__(hash_val)
+
+    __slots__ = ("_lhs", "_predicate", "_rhs")
+    __match_args__ = ("lhs", "rhs")
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (functools.partial(self.__class__, predicate=self._predicate), (self._lhs, self._rhs))
+
+    __hash__ = AbstractPredicate.__hash__
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, SimpleJoin):
+            return self._predicate == other._predicate
+
+        return isinstance(other, type(self._predicate)) and self.unwrap() == other
+
+    @property
+    def lhs(self) -> ColumnReference:
+        """Get the left-hand side of the join."""
+        return self._lhs
+
+    @property
+    def rhs(self) -> ColumnReference:
+        """Get the right-hand side of the join."""
+        return self._rhs
+
     @staticmethod
     def can_wrap(predicate: AbstractPredicate) -> bool:
         """Checks, whether a specific predicate can be represented as a simplified view.
@@ -4514,40 +4667,6 @@ class SimpleJoin(BasePredicate):
         """
         views: list[SimpleJoin | None] = [SimpleJoin.attempt_wrap(pred) for pred in predicates]
         return [v for v in views if v is not None]
-
-    def __init__(
-        self,
-        lhs: ColumnReference | AbstractPredicate,
-        rhs: ColumnReference | None = None,
-        *,
-        predicate: AbstractPredicate | None = None,
-    ) -> None:
-        if isinstance(lhs, AbstractPredicate):
-            predicate = lhs
-            lhs, rhs = _unwrap_join_or_raise(lhs)
-
-        if lhs is None or rhs is None or predicate is None:
-            raise ValueError("None of lhs, rhs, and predicate may be None")
-
-        self._lhs = lhs
-        self._rhs = rhs
-        self._predicate = predicate
-
-        hash_val = hash((lhs, rhs))
-        super().__init__(hash_val)
-
-    __slots__ = ("_lhs", "_predicate", "_rhs")
-    __match_args__ = ("lhs", "rhs")
-
-    @property
-    def lhs(self) -> ColumnReference:
-        """Get the left-hand side of the join."""
-        return self._lhs
-
-    @property
-    def rhs(self) -> ColumnReference:
-        """Get the right-hand side of the join."""
-        return self._rhs
 
     def unwrap(self) -> AbstractPredicate:
         """Get the original predicate that is represented by this view."""
@@ -4639,15 +4758,6 @@ class SimpleJoin(BasePredicate):
         **kwargs,
     ) -> VisitorResult:
         return self._predicate.accept_visitor(visitor, *args, **kwargs)
-
-    __hash__ = AbstractPredicate.__hash__
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        if isinstance(other, SimpleJoin):
-            return self._predicate == other._predicate
-
-        return isinstance(other, type(self._predicate)) and self.unwrap() == other
 
     @override
     def __str__(self) -> str:
@@ -4779,6 +4889,18 @@ class PredicateTree:
         self._filter_map: dict[TableReference, AbstractPredicate | Literal[False]] = {}
         self._join_map: dict[TableReference, list[AbstractPredicate]] = {}
         self._join_predicate_map: dict[frozenset[TableReference], AbstractPredicate] | None = None
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._root,))
+
+    @override
+    def __hash__(self) -> int:
+        return self._hash_val
+
+    @override
+    def __eq__(self, other) -> bool:
+        return isinstance(other, type(self)) and self._root == other._root
 
     @property
     def root(self) -> AbstractPredicate:
@@ -5090,6 +5212,12 @@ class PredicateTree:
         merged = CompoundPredicate.create_and([self._root, other._root])
         return PredicateTree(merged)
 
+    def __iter__(self) -> Iterator[AbstractPredicate]:
+        return (list(self.filters()) + list(self.joins())).__iter__()
+
+    def __bool__(self) -> bool:
+        return True
+
     def _build_join_graph(self, merge_aliases: bool) -> nx.Graph:
         join_graph = nx.Graph()
 
@@ -5187,20 +5315,6 @@ class PredicateTree:
                 predicate_map[map_key] = join_predicate
         return predicate_map
 
-    def __iter__(self) -> Iterator[AbstractPredicate]:
-        return (list(self.filters()) + list(self.joins())).__iter__()
-
-    def __bool__(self) -> bool:
-        return True
-
-    @override
-    def __hash__(self) -> int:
-        return self._hash_val
-
-    @override
-    def __eq__(self, other) -> bool:
-        return isinstance(other, type(self)) and self._root == other._root
-
     @override
     def __repr__(self) -> str:
         return str(self)
@@ -5228,6 +5342,15 @@ class SqlClause(ABC):
         self._hash_val = hash_val
 
     __slots__ = ("_hash_val",)
+
+    @override
+    def __hash__(self) -> int:
+        return self._hash_val
+
+    @abstractmethod
+    @override
+    def __eq__(self, other: object) -> bool:
+        raise NotImplementedError
 
     def tables(self) -> set[TableReference]:
         """Provides all tables that are referenced in the clause.
@@ -5292,15 +5415,6 @@ class SqlClause(ABC):
         kwargs
             Additional keyword arguments that are passed to the visitor
         """
-        raise NotImplementedError
-
-    @override
-    def __hash__(self) -> int:
-        return self._hash_val
-
-    @abstractmethod
-    @override
-    def __eq__(self, other: object) -> bool:
         raise NotImplementedError
 
     @override
@@ -5386,6 +5500,20 @@ class Hint(ModifierClause):
     __slots__ = ("_preparatory_statements", "_query_hints")
     __match_args__ = ("preparatory_statements", "query_hints")
 
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._preparatory_statements, self._query_hints))
+
+    __hash__ = SqlClause.__hash__
+
+    @override
+    def __eq__(self, other) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self.preparatory_statements == other.preparatory_statements
+            and self.query_hints == other.query_hints
+        )
+
     @property
     def preparatory_statements(self) -> str:
         """Get the string of preparatory statements. Can be empty.
@@ -5427,16 +5555,6 @@ class Hint(ModifierClause):
     @override
     def accept_visitor(self, visitor: ClauseVisitor[VisitorResult], *args, **kwargs) -> VisitorResult:
         return visitor.visit_hint_clause(self, *args, **kwargs)
-
-    __hash__ = SqlClause.__hash__
-
-    @override
-    def __eq__(self, other) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self.preparatory_statements == other.preparatory_statements
-            and self.query_hints == other.query_hints
-        )
 
     @override
     def __str__(self) -> str:
@@ -5517,11 +5635,25 @@ class Explain(ModifierClause):
         self._analyze = analyze
         self._target_format = target_format if target_format != "" else None
 
-        hash_val = hash((analyze, target_format))
+        hash_val = hash((self._analyze, self._target_format))
         super().__init__(hash_val)
 
     __slots__ = ("_analyze", "_target_format")
     __match_args__ = ("analyze", "target_format")
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._analyze, self._target_format))
+
+    __hash__ = SqlClause.__hash__
+
+    @override
+    def __eq__(self, other) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self.analyze == other.analyze
+            and self.target_format == other.target_format
+        )
 
     @property
     def analyze(self) -> bool:
@@ -5563,16 +5695,6 @@ class Explain(ModifierClause):
     @override
     def accept_visitor(self, visitor: ClauseVisitor[VisitorResult], *args, **kwargs) -> VisitorResult:
         return visitor.visit_explain_clause(self)
-
-    __hash__ = SqlClause.__hash__
-
-    @override
-    def __eq__(self, other) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self.analyze == other.analyze
-            and self.target_format == other.target_format
-        )
 
     @override
     def __str__(self) -> str:
@@ -5629,7 +5751,7 @@ class WithQuery:
         self._subquery_expression = SubqueryExpression(query)
         self._target_name = target_name if isinstance(target_name, str) else target_name.identifier()
         self._materialized = materialized
-        self._hash_val = hash((query, target_name))
+        self._hash_val = hash((self._query, self._target_name))
 
     __slots__ = (
         "_hash_val",
@@ -5638,6 +5760,18 @@ class WithQuery:
         "_subquery_expression",
         "_target_name",
     )
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (functools.partial(self.__class__, materialized=self._materialized), (self._query, self._target_name))
+
+    @override
+    def __hash__(self) -> int:
+        return self._hash_val
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, type(self)) and self._target_name == other._target_name and self._query == other._query
 
     @property
     def query(self) -> SqlQuery:
@@ -5730,14 +5864,6 @@ class WithQuery:
         return self._query.itercolumns()
 
     @override
-    def __hash__(self) -> int:
-        return self._hash_val
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, type(self)) and self._target_name == other._target_name and self._query == other._query
-
-    @override
     def __repr__(self) -> str:
         return str(self)
 
@@ -5803,6 +5929,26 @@ class ValuesWithQuery(WithQuery):
 
     __slots__ = ("_columns", "_materialized", "_query", "_table", "_values")
 
+    @override
+    def __reduce__(self) -> tuple:
+        return (
+            functools.partial(
+                self.__class__, target_name=self._table, columns=self._columns, materialized=self._materialized
+            ),
+            (self._values,),
+        )
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self._values == other._values
+            and self._columns == other._columns
+            and self._table == other._table
+        )
+
+    __hash__ = WithQuery.__hash__
+
     @property
     def rows(self) -> ValuesList:
         """Get the values that are used to construct the CTE.
@@ -5853,17 +5999,6 @@ class ValuesWithQuery(WithQuery):
     @override
     def itercolumns(self) -> list[ColumnReference]:
         return list(self._columns)
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self._values == other._values
-            and self._columns == other._columns
-            and self._table == other._table
-        )
-
-    __hash__ = WithQuery.__hash__
 
     @override
     def __repr__(self) -> str:
@@ -5925,6 +6060,20 @@ class CommonTableExpression(ModifierClause):
 
     __slots__ = ("_recursive", "_with_queries")
     __match_args__ = ("queries", "recursive")
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (functools.partial(self.__class__, recursive=self._recursive), (self._with_queries,))
+
+    __hash__ = SqlClause.__hash__
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self._with_queries == other._with_queries
+            and self._recursive == other._recursive
+        )
 
     @property
     def queries(self) -> Sequence[WithQuery]:
@@ -5996,16 +6145,6 @@ class CommonTableExpression(ModifierClause):
 
     def __iter__(self) -> Iterator[WithQuery]:
         return iter(self.queries)
-
-    __hash__ = SqlClause.__hash__
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self._with_queries == other._with_queries
-            and self._recursive == other._recursive
-        )
 
     @override
     def __str__(self) -> str:
@@ -6157,6 +6296,22 @@ class Projection:
 
     __slots__ = ("_expression", "_hash_val", "_target_name")
 
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._expression, self._target_name))
+
+    @override
+    def __hash__(self) -> int:
+        return self._hash_val
+
+    @override
+    def __eq__(self, other) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self.expression == other.expression
+            and self.target_name == other.target_name
+        )
+
     @property
     def expression(self) -> SqlExpression:
         """Get the expression that forms the column.
@@ -6211,18 +6366,6 @@ class Projection:
 
     def tables(self) -> set[TableReference]:
         return self.expression.tables()
-
-    @override
-    def __hash__(self) -> int:
-        return self._hash_val
-
-    @override
-    def __eq__(self, other) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self.expression == other.expression
-            and self.target_name == other.target_name
-        )
 
     @override
     def __repr__(self) -> str:
@@ -6414,14 +6557,38 @@ class Select(BaseClause):
                 self._distinct_type = "none"
                 self._distinct_cols = ()
             case _:
+                distinct = tuple(distinct)
                 self._distinct_type = "on" if distinct else "none"
-                self._distinct_cols = tuple(distinct)
+                self._distinct_cols = distinct
 
         hash_val = hash((self._distinct_type, self._distinct_cols, self._targets))
         super().__init__(hash_val)
 
     __slots__ = ("_distinct_cols", "_distinct_type", "_targets")
     __match_args__ = ("targets", "distinct", "distinct_on")
+
+    @override
+    def __reduce__(self) -> tuple:
+        distinct: Iterable[SqlExpression] | bool
+        match self._distinct_type:
+            case "all":
+                distinct = True
+            case "on":
+                distinct = self._distinct_cols
+            case _:
+                distinct = False
+        return (functools.partial(self.__class__, distinct=distinct), (self._targets,))
+
+    __hash__ = SqlClause.__hash__
+
+    @override
+    def __eq__(self, other) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self._distinct_type == other._distinct_type
+            and self._targets == other._targets
+            and self._distinct_cols == other._distinct_cols
+        )
 
     @property
     def targets(self) -> Sequence[Projection]:
@@ -6544,17 +6711,6 @@ class Select(BaseClause):
 
     def __iter__(self) -> Iterator[Projection]:
         return iter(self.targets)
-
-    __hash__ = SqlClause.__hash__
-
-    @override
-    def __eq__(self, other) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self._distinct_type == other._distinct_type
-            and self._targets == other._targets
-            and self._distinct_cols == other._distinct_cols
-        )
 
     @override
     def __str__(self) -> str:
@@ -6690,6 +6846,14 @@ class DirectTableSource(TableSource):
     __slots__ = ("_table",)
     __match_args__ = ("table",)
 
+    @override
+    def __hash__(self) -> int:
+        return hash(self._table)
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, type(self)) and self._table == other._table
+
     @property
     def table(self) -> TableReference:
         """Get the table that is sourced.
@@ -6734,14 +6898,6 @@ class DirectTableSource(TableSource):
     @override
     def accept_visitor(self, visitor: TableSourceVisitor[VisitorResult], *args, **kwargs) -> VisitorResult:
         return visitor.visit_direct_source(self, *args, **kwargs)
-
-    @override
-    def __hash__(self) -> int:
-        return hash(self._table)
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, type(self)) and self._table == other._table
 
     @override
     def __repr__(self) -> str:
@@ -6801,6 +6957,23 @@ class SubqueryTableSource(TableSource):
         "_target_table",
     )
     __match_args__ = ("query", "target_table", "lateral")
+
+    @override
+    def __reduce__(self) -> tuple:
+        target_name = self._target_table if self._target_table is not None else ""
+        return (functools.partial(self.__class__, lateral=self._lateral), (self._subquery_expression, target_name))
+
+    @override
+    def __hash__(self) -> int:
+        return self._hash_val
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self._subquery_expression == other._subquery_expression
+            and self._target_table == other._target_table
+        )
 
     @property
     def query(self) -> SqlQuery:
@@ -6909,18 +7082,6 @@ class SubqueryTableSource(TableSource):
         return visitor.visit_subquery_source(self, *args, **kwargs)
 
     @override
-    def __hash__(self) -> int:
-        return self._hash_val
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self._subquery_expression == other._subquery_expression
-            and self._target_table == other._target_table
-        )
-
-    @override
     def __repr__(self) -> str:
         return str(self)
 
@@ -6982,6 +7143,24 @@ class ValuesTableSource(TableSource):
 
     __slots__ = ("_columns", "_hash_val", "_table", "_values")
     __match_args__ = ("rows", "table", "cols")
+
+    @override
+    def __reduce__(self) -> tuple:
+        alias = self._table if self._table is not None else ""
+        return (functools.partial(self.__class__, alias=alias, columns=self._columns), (self._values,))
+
+    @override
+    def __hash__(self) -> int:
+        return self._hash_val
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self._table == other._table
+            and self._columns == other._columns
+            and self._values == other._values
+        )
 
     @property
     def rows(self) -> ValuesList:
@@ -7069,19 +7248,6 @@ class ValuesTableSource(TableSource):
         return visitor.visit_values_source(self, *args, **kwargs)
 
     @override
-    def __hash__(self) -> int:
-        return self._hash_val
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self._table == other._table
-            and self._columns == other._columns
-            and self._values == other._values
-        )
-
-    @override
     def __repr__(self) -> str:
         return str(self)
 
@@ -7124,6 +7290,19 @@ class FunctionTableSource(TableSource):
 
     __slots__ = ("_alias", "_function", "_hash_val")
     __match_args__ = ("function", "target_table")
+
+    @override
+    def __reduce__(self) -> tuple:
+        alias = self._alias if self._alias is not None else ""
+        return (functools.partial(self.__class__, alias=alias), (self._function,))
+
+    @override
+    def __hash__(self) -> int:
+        return self._hash_val
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, type(self)) and self._function == other._function and self._alias == other._alias
 
     @property
     def function(self) -> FunctionExpression:
@@ -7179,14 +7358,6 @@ class FunctionTableSource(TableSource):
     @override
     def accept_visitor(self, visitor: TableSourceVisitor[VisitorResult], *args, **kwargs) -> VisitorResult:
         return visitor.visit_function_source(self, *args, **kwargs)
-
-    @override
-    def __hash__(self) -> int:
-        return self._hash_val
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, type(self)) and self._function == other._function and self._alias == other._alias
 
     @override
     def __repr__(self) -> str:
@@ -7300,6 +7471,27 @@ class JoinTableSource(TableSource):
         "_right",
     )
     __match_args__ = ("lhs", "rhs", "join_condition", "join_type")
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (
+            functools.partial(self.__class__, join_condition=self._join_condition, join_type=self._join_type),
+            (self._left, self._right),
+        )
+
+    @override
+    def __hash__(self) -> int:
+        return self._hash_val
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self._left == other._left
+            and self._right == other._right
+            and self._join_condition == other._join_condition
+            and self._join_type == other._join_type
+        )
 
     @property
     def lhs(self) -> TableSource:
@@ -7424,20 +7616,6 @@ class JoinTableSource(TableSource):
         return visitor.visit_join_source(self, *args, **kwargs)
 
     @override
-    def __hash__(self) -> int:
-        return self._hash_val
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self._left == other._left
-            and self._right == other._right
-            and self._join_condition == other._join_condition
-            and self._join_type == other._join_type
-        )
-
-    @override
     def __repr__(self) -> str:
         return str(self)
 
@@ -7538,6 +7716,16 @@ class From(BaseClause):
     __slots__ = ("_items",)
     __match_args__ = ("items",)
 
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._items,))
+
+    __hash__ = SqlClause.__hash__
+
+    @override
+    def __eq__(self, other) -> bool:
+        return isinstance(other, type(self)) and self._items == other._items
+
     @property
     def items(self) -> Sequence[TableSource]:
         """Get the tables that are sourced in the *FROM* clause
@@ -7596,12 +7784,6 @@ class From(BaseClause):
     def __iter__(self) -> Iterator[TableSource]:
         return iter(self._items)
 
-    __hash__ = SqlClause.__hash__
-
-    @override
-    def __eq__(self, other) -> bool:
-        return isinstance(other, type(self)) and self._items == other._items
-
     @override
     def __str__(self) -> str:
         items_str = ", ".join(str(entry) for entry in self._items)
@@ -7628,6 +7810,16 @@ class Where(BaseClause):
 
     __slots__ = ("_predicate",)
     __match_args__ = ("root",)
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._predicate,))
+
+    __hash__ = SqlClause.__hash__
+
+    @override
+    def __eq__(self, other) -> bool:
+        return isinstance(other, type(self)) and self.root == other.root
 
     @property
     def root(self) -> AbstractPredicate:
@@ -7659,12 +7851,6 @@ class Where(BaseClause):
     @override
     def accept_visitor(self, visitor: ClauseVisitor[VisitorResult], *args, **kwargs) -> VisitorResult:
         return visitor.visit_where_clause(self, *args, **kwargs)
-
-    __hash__ = SqlClause.__hash__
-
-    @override
-    def __eq__(self, other) -> bool:
-        return isinstance(other, type(self)) and self.root == other.root
 
     @override
     def __str__(self) -> str:
@@ -7710,6 +7896,20 @@ class GroupBy(BaseClause):
     __slots__ = ("_distinct", "_group_columns")
     __match_args__ = ("group_columns", "distinct")
 
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._group_columns, self._distinct))
+
+    __hash__ = SqlClause.__hash__
+
+    @override
+    def __eq__(self, other) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self.group_columns == other.group_columns
+            and self.distinct == other.distinct
+        )
+
     @property
     def group_columns(self) -> Sequence[SqlExpression]:
         """Get all expressions that should be used to determine the grouping.
@@ -7754,16 +7954,6 @@ class GroupBy(BaseClause):
     def __iter__(self) -> Iterator[SqlExpression]:
         return iter(self._group_columns)
 
-    __hash__ = SqlClause.__hash__
-
-    @override
-    def __eq__(self, other) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self.group_columns == other.group_columns
-            and self.distinct == other.distinct
-        )
-
     @override
     def __str__(self) -> str:
         columns_str = ", ".join(str(col) for col in self.group_columns)
@@ -7796,6 +7986,16 @@ class Having(BaseClause):
     __slots__ = ("_condition",)
     __match_args__ = ("condition",)
 
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._condition,))
+
+    __hash__ = SqlClause.__hash__
+
+    @override
+    def __eq__(self, other) -> bool:
+        return isinstance(other, type(self)) and self.condition == other.condition
+
     @property
     def condition(self) -> AbstractPredicate:
         """Get the root predicate that is used to form the *HAVING* clause.
@@ -7822,12 +8022,6 @@ class Having(BaseClause):
     @override
     def accept_visitor(self, visitor: ClauseVisitor[VisitorResult], *args, **kwargs) -> VisitorResult:
         return visitor.visit_having_clause(self, *args, **kwargs)
-
-    __hash__ = SqlClause.__hash__
-
-    @override
-    def __eq__(self, other) -> bool:
-        return isinstance(other, type(self)) and self.condition == other.condition
 
     @override
     def __str__(self) -> str:
@@ -7882,6 +8076,23 @@ class Ordering:
 
     __slots__ = ("_ascending", "_column", "_hash_val", "_nulls_first")
 
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._column, self._ascending, self._nulls_first))
+
+    @override
+    def __hash__(self) -> int:
+        return self._hash_val
+
+    @override
+    def __eq__(self, other) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self.column == other.column
+            and self.ascending == other.ascending
+            and self.nulls_first == other.nulls_first
+        )
+
     @property
     def column(self) -> SqlExpression:
         """Get the expression used to specify the current grouping.
@@ -7919,19 +8130,6 @@ class Ordering:
             the default behaviour of the system should be used.
         """
         return self._nulls_first
-
-    @override
-    def __hash__(self) -> int:
-        return self._hash_val
-
-    @override
-    def __eq__(self, other) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self.column == other.column
-            and self.ascending == other.ascending
-            and self.nulls_first == other.nulls_first
-        )
 
     @override
     def __repr__(self) -> str:
@@ -7988,6 +8186,16 @@ class OrderBy(ModifierClause):
     __slots__ = ("_expressions",)
     __match_args__ = ("expressions",)
 
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._expressions,))
+
+    __hash__ = SqlClause.__hash__
+
+    @override
+    def __eq__(self, other) -> bool:
+        return isinstance(other, type(self)) and self.expressions == other.expressions
+
     @property
     def expressions(self) -> Sequence[Ordering]:
         """Get the expressions that form this *ORDER BY* clause.
@@ -8021,12 +8229,6 @@ class OrderBy(ModifierClause):
 
     def __iter__(self) -> Iterator[Ordering]:
         return iter(self._expressions)
-
-    __hash__ = SqlClause.__hash__
-
-    @override
-    def __eq__(self, other) -> bool:
-        return isinstance(other, type(self)) and self.expressions == other.expressions
 
     @override
     def __str__(self) -> str:
@@ -8079,6 +8281,19 @@ class Limit(ModifierClause):
     __slots__ = ("_fetch_dir", "_limit", "_offset")
     __match_args__ = ("limit", "offset")
 
+    @override
+    def __reduce__(self) -> tuple:
+        return (
+            functools.partial(self.__class__, limit=self._limit, offset=self._offset, fetch_direction=self._fetch_dir),
+            (),
+        )
+
+    __hash__ = SqlClause.__hash__
+
+    @override
+    def __eq__(self, other) -> bool:
+        return isinstance(other, type(self)) and self.limit == other.limit and self.offset == other.offset
+
     @property
     def limit(self) -> int | None:
         """Get the maximum number of rows in the result set.
@@ -8121,12 +8336,6 @@ class Limit(ModifierClause):
     @override
     def accept_visitor(self, visitor: ClauseVisitor[VisitorResult], *args, **kwargs) -> VisitorResult:
         return visitor.visit_limit_clause(self, *args, **kwargs)
-
-    __hash__ = SqlClause.__hash__
-
-    @override
-    def __eq__(self, other) -> bool:
-        return isinstance(other, type(self)) and self.limit == other.limit and self.offset == other.offset
 
     @override
     def __str__(self) -> str:
@@ -8183,6 +8392,21 @@ class UnionClause(SetOpClause):
 
     __slots__ = ("_lhs", "_rhs", "_union_all")
     __match_args__ = ("lhs", "rhs", "union_all")
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (functools.partial(self.__class__, union_all=self._union_all), (self._lhs, self._rhs))
+
+    __hash__ = SqlClause.__hash__
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self._lhs == other._lhs
+            and self._rhs == other._rhs
+            and self._union_all == other._union_all
+        )
 
     @property
     def lhs(self) -> SqlQuery:
@@ -8266,17 +8490,6 @@ class UnionClause(SetOpClause):
     def accept_visitor(self, visitor: ClauseVisitor[VisitorResult], *args, **kwargs) -> VisitorResult:
         return visitor.visit_union_clause(self, *args, **kwargs)
 
-    __hash__ = SqlClause.__hash__
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self._lhs == other._lhs
-            and self._rhs == other._rhs
-            and self._union_all == other._union_all
-        )
-
     @override
     def __str__(self) -> str:
         lhs_str = self._lhs.stringify(trailing_delimiter=False)
@@ -8304,6 +8517,16 @@ class ExceptClause(SetOpClause):
 
     __slots__ = ("_lhs", "_rhs")
     __match_args__ = ("lhs", "rhs")
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._lhs, self._rhs))
+
+    __hash__ = SqlClause.__hash__
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, type(self)) and self._lhs == other._lhs and self._rhs == other._rhs
 
     @property
     def lhs(self) -> SqlQuery:
@@ -8351,12 +8574,6 @@ class ExceptClause(SetOpClause):
     def accept_visitor(self, visitor: ClauseVisitor[VisitorResult], *args, **kwargs) -> VisitorResult:
         return visitor.visit_except_clause(self, *args, **kwargs)
 
-    __hash__ = SqlClause.__hash__
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, type(self)) and self._lhs == other._lhs and self._rhs == other._rhs
-
     @override
     def __str__(self) -> str:
         lhs_str = self._lhs.stringify(trailing_delimiter=False)
@@ -8384,6 +8601,16 @@ class IntersectClause(SetOpClause):
 
     __slots__ = ("_lhs", "_rhs")
     __match_args__ = ("lhs", "rhs")
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._lhs, self._rhs))
+
+    __hash__ = SqlClause.__hash__
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, type(self)) and self._lhs == other._lhs and self._rhs == other._rhs
 
     @property
     def lhs(self) -> SqlQuery:
@@ -8436,12 +8663,6 @@ class IntersectClause(SetOpClause):
     @override
     def accept_visitor(self, visitor: ClauseVisitor[VisitorResult], *args, **kwargs) -> VisitorResult:
         return visitor.visit_intersect_clause(self, *args, **kwargs)
-
-    __hash__ = SqlClause.__hash__
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, type(self)) and self._lhs == other._lhs and self._rhs == other._rhs
 
     @override
     def __str__(self) -> str:
@@ -8582,6 +8803,9 @@ class SqlQuery(ABC):
     If users need to be certain about their specific query type, the `is_select_query()` and `is_set_query()` methods
     can be used to narrow the type down.
     """
+
+    def __json__(self) -> str:
+        return str(self)
 
     @property
     @abstractmethod
@@ -9091,9 +9315,6 @@ class SqlQuery(ABC):
         """
         return {clause: clause.accept_visitor(clause_visitor, *args, **kwargs) for clause in self.clauses()}
 
-    def __json__(self) -> str:
-        return str(self)
-
 
 def _stringify_clause(clause: SqlClause) -> str:
     """Handler method to provide a refined string for a specific clause, to be used by the `SqlQuery` ``__str__`` method.
@@ -9515,6 +9736,31 @@ class SelectStatement(SqlQuery):
         "_where_clause",
     )
 
+    @override
+    def __reduce__(self) -> tuple:
+        clauses = functools.partial(
+            self.__class__,
+            select_clause=self._select_clause,
+            from_clause=self._from_clause,
+            where_clause=self._where_clause,
+            groupby_clause=self._groupby_clause,
+            having_clause=self._having_clause,
+            orderby_clause=self._orderby_clause,
+            limit_clause=self._limit_clause,
+            cte_clause=self._cte_clause,
+            hints=self._hints,
+            explain=self._explain,
+        )
+        return (clauses, ())
+
+    @override
+    def __hash__(self) -> int:
+        return self._hash_val
+
+    @override
+    def __eq__(self, other) -> bool:
+        return isinstance(other, type(self)) and self.clauses() == other.clauses()
+
     @property
     @override
     def cte_clause(self) -> CommonTableExpression | None:
@@ -9727,14 +9973,6 @@ class SelectStatement(SqlQuery):
         return g
 
     @override
-    def __hash__(self) -> int:
-        return self._hash_val
-
-    @override
-    def __eq__(self, other) -> bool:
-        return isinstance(other, type(self)) and self.clauses() == other.clauses()
-
-    @override
     def __repr__(self) -> str:
         return str(self)
 
@@ -9847,6 +10085,27 @@ class SetQuery(SqlQuery):
         "_rhs",
     )
     __match_args__ = ("set_operation", "lhs", "rhs")
+
+    @override
+    def __reduce__(self) -> tuple:
+        clauses = functools.partial(
+            self.__class__,
+            set_operation=self._op,
+            cte_clause=self._cte,
+            orderby_clause=self._orderby,
+            limit_clause=self._limit,
+            hints=self._hints,
+            explain=self._explain,
+        )
+        return (clauses, (self._lhs, self._rhs))
+
+    @override
+    def __hash__(self) -> int:
+        return self._hash_val
+
+    @override
+    def __eq__(self, other) -> bool:
+        return isinstance(other, type(self)) and self.clauses() == other.clauses()
 
     @property
     def set_operation(self) -> SetOperator:
@@ -10094,14 +10353,6 @@ class SetQuery(SqlQuery):
             "Set queries do not have a well-defined join graph. "
             "Make sure to check the actual query type before accessing specific clauses."
         )
-
-    @override
-    def __hash__(self) -> int:
-        return self._hash_val
-
-    @override
-    def __eq__(self, other) -> bool:
-        return isinstance(other, type(self)) and self.clauses() == other.clauses()
 
     @override
     def __repr__(self) -> str:

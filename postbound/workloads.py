@@ -468,10 +468,6 @@ class Workload(Mapping[L, Q]):
         """
         return Workload(self._entries, self._name, self._root)
 
-    def _update_query_order(self) -> None:
-        """Enforces that the order of the queries matches the order of the labels."""
-        self._sorted_queries = [self._entries[label] for label in self._sorted_labels]
-
     def __add__[Q2: SqlQuery](self, other: Workload[L, Q2]) -> Workload[L, Q | Q2]:
         if not isinstance(other, Workload):
             raise TypeError("Can only add workloads together")
@@ -516,6 +512,10 @@ class Workload(Mapping[L, Q]):
     @override
     def __len__(self) -> int:
         return len(self._entries)
+
+    def _update_query_order(self) -> None:
+        """Enforces that the order of the queries matches the order of the labels."""
+        self._sorted_queries = [self._entries[label] for label in self._sorted_labels]
 
     @override
     def __repr__(self) -> str:

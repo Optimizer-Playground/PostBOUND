@@ -17,8 +17,16 @@ from typing import Literal
 
 import pytest
 
-from postbound._core import Cardinality, ScanOperator, TableReference
-from postbound._hints import HintType, parameters_from_plan
+from postbound._core import Cardinality, JoinOperator, ScanOperator, TableReference
+from postbound._hints import (
+    DirectionalJoinOperatorAssignment,
+    HintType,
+    JoinOperatorAssignment,
+    JoinTree,
+    PhysicalOperatorAssignment,
+    ScanOperatorAssignment,
+    parameters_from_plan,
+)
 from postbound._qep import QueryPlan
 from postbound.postgres._explain import PostgresPlan
 
@@ -296,3 +304,36 @@ def test_parameters_from_plan_ignores_index_lookups_below_a_bitmap_heap_scan(
     params = parameters_from_plan(plan, target_cardinality=target_cardinality)
 
     assert params.cardinalities.keys() == {frozenset([POSTS]), frozenset([USERS]), frozenset([POSTS, USERS])}
+
+
+def _hints_pickle_corpus() -> list[object]:
+    r, s, t = TableReference("r"), TableReference("s", "s1"), TableReference("t", schema="public")
+    scan = ScanOperatorAssignment(ScanOperator.IndexScan, r, parallel_workers=2)
+    # The default of NaN parallel workers makes equal assignments compare unequal (NaN != NaN), hence explicit workers
+    join = JoinOperatorAssignment(JoinOperator.HashJoin, [r, s], parallel_workers=1)
+    directional_join = DirectionalJoinOperatorAssignment(
+        JoinOperator.NestedLoopJoin, inner=[t], outer=[r, s], parallel_workers=4
+    )
+    join_tree = JoinTree.create_join(
+        JoinTree.create_join(JoinTree.create_scan(r), JoinTree.create_scan(s), annotation=Cardinality(10)),
+        JoinTree.create_scan(t, annotation=Cardinality(5)),
+    )
+    assignment = PhysicalOperatorAssignment().set_scan_operator(scan).set_join_operator(join)
+    return [scan, join, directional_join, join_tree, assignment]
+
+
+def test_hints_unpickled_in_another_session_match_local_hints(foreign_session) -> None:
+    """Regression guard for the `TableReference` pickling fix: operator assignments and join trees cache their hash
+    value in `_hash_val`, and pickle used to store that value verbatim. String hashes are salted per interpreter
+    session, so hints loaded by another session no longer matched equal hints created there, and lookups of local
+    tables in a loaded `PhysicalOperatorAssignment` failed.
+    """
+    hints = _hints_pickle_corpus()
+
+    loaded = foreign_session.load(_hints_pickle_corpus)
+
+    assert [type(hint) for hint in loaded] == [type(hint) for hint in hints]
+    assert loaded == hints
+    assert [hash(hint) for hint in loaded] == [hash(hint) for hint in hints]
+    assert loaded[-1][TableReference("r")] == hints[0]
+    assert loaded[-1][[TableReference("r"), TableReference("s", "s1")]] == hints[1]

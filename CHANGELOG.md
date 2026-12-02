@@ -24,11 +24,12 @@ None
 
 ### 📰 Updates
 
-None
+- `ResultCache` can now handle `Decimal` instances correctly (mapped from
+  `NUMERIC` or `DECIMAL` in many DB adapters.)
 
 ### 🏥 Fixes
 
-None
+- Allowed immutable objects (e.g. QAL objects and query plans) to be pickled correctly.
 
 ### ⚠️ Deprecations
 

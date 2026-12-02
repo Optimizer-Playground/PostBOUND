@@ -9,11 +9,14 @@ the indirect coverage they get through `validation.SPJCheck` -- this is their ac
 
 from __future__ import annotations
 
+import inspect
+
 import pytest
 
 from postbound import parser
 from postbound._core import ColumnReference, TableReference
 from postbound.qal import (
+    AbstractPredicate,
     AndPredicate,
     BasePredicate,
     BetweenPredicate,
@@ -23,10 +26,12 @@ from postbound.qal import (
     InPredicate,
     NotPredicate,
     OrPredicate,
+    PredicateTree,
     SimpleFilter,
     SimpleJoin,
     StaticValueExpression,
     UnaryPredicate,
+    _qal,
     as_predicate,
     determine_join_equivalence_classes,
     generate_predicates_for_equivalence_classes,
@@ -814,3 +819,75 @@ def test_simple_predicate_views_are_base_predicates(sql: str, wrapper: type[Simp
 
     assert matched_as_base is True
     assert list(wrapped.base_predicates()) == [wrapped]
+
+
+def _predicate_pickle_corpus() -> list[AbstractPredicate]:
+    """One instance of every concrete predicate, taken from the WHERE clause of a parsed query."""
+    query = parse(
+        """
+        SELECT r.a FROM r, s
+        WHERE r.a = s.b AND r.c BETWEEN 1 AND 4 AND r.d IN (1, 2) AND r.e NOT IN (3)
+            AND (r.f IS NULL OR NOT s.g LIKE '%a%') AND EXISTS (SELECT 1 FROM t WHERE t.a = r.a)
+        """
+    )
+    root = query.where_clause.root
+    assert isinstance(root, AndPredicate)
+    join, between, in_list, not_in_list, disjunction, exists = root.children
+    assert isinstance(disjunction, OrPredicate)
+    is_null, negation = disjunction.children
+    simple_filter = SimpleFilter.wrap(in_list)
+    simple_join = SimpleJoin.wrap(join)
+    return [
+        root,
+        join,
+        between,
+        in_list,
+        not_in_list,
+        disjunction,
+        is_null,
+        negation,
+        exists,
+        simple_filter,
+        simple_join,
+    ]
+
+
+def test_every_predicate_unpickled_in_another_session_matches_local_predicates(foreign_session) -> None:
+    """Regression guard for the `TableReference` pickling fix: predicates cache their hash value in `_hash_val`, and
+    pickle used to store that value verbatim. String hashes are salted per interpreter session, so a predicate loaded
+    by another session no longer matched equal predicates created there (e.g. in sets or dicts).
+    """
+    predicates = _predicate_pickle_corpus()
+    concrete_predicates = {
+        cls
+        for cls in vars(_qal).values()
+        if isinstance(cls, type) and issubclass(cls, AbstractPredicate) and not inspect.isabstract(cls)
+    }
+
+    loaded = foreign_session.load(_predicate_pickle_corpus)
+
+    assert {type(pred) for pred in predicates} == concrete_predicates
+    assert [type(pred) for pred in loaded] == [type(pred) for pred in predicates]
+    assert loaded == predicates
+    assert [hash(pred) for pred in loaded] == [hash(pred) for pred in predicates]
+
+
+def _predicate_tree_pickle_corpus() -> PredicateTree:
+    query = parse("SELECT r.a FROM r, s WHERE r.a = s.b AND r.c < 3 AND s.d > 4")
+    predicates = query.predicates()
+    predicates.joins()  # populates the internal caches, which must not be pickled with stale hashes either
+    return predicates
+
+
+def test_predicate_tree_unpickled_in_another_session_matches_local_tree(foreign_session) -> None:
+    """Regression guard for the `TableReference` pickling fix: `PredicateTree` caches its hash value (and lazily
+    computed lookup structures keyed by tables) and pickle used to store the hash verbatim. String hashes are salted
+    per interpreter session, so a tree loaded by another session no longer matched an equal tree created there.
+    """
+    tree = _predicate_tree_pickle_corpus()
+
+    loaded = foreign_session.load(_predicate_tree_pickle_corpus)
+
+    assert loaded == tree
+    assert hash(loaded) == hash(tree)
+    assert loaded.joins_for(R) == tree.joins_for(R)

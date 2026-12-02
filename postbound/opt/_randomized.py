@@ -185,6 +185,7 @@ class RandomJoinOrderGenerator:
             return
         elif len(join_graph.nodes) == 1:
             base_table = next(iter(join_graph.nodes))
+            assert base_table is not None
             join_tree = JoinTree.create_scan(base_table)
             while True:
                 yield join_tree

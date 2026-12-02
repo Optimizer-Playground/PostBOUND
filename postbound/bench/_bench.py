@@ -246,6 +246,14 @@ class QueryPreparation:
 
         self.preparatory_stmts = preparatory_statements or []
 
+    def __json__(self) -> util.jsondict:
+        return {
+            "output": self.output,
+            "projection": self.projection,
+            "prewarm": self.prewarm,
+            "preparatory_statements": self.preparatory_stmts,
+        }
+
     def prepare_query(self, query: SqlQuery, *, on: Database | None = None) -> SqlQuery:
         """Applies the selected transformations to the given input query and executes the preparatory statements
 
@@ -296,14 +304,6 @@ class QueryPreparation:
             on.execute_query(stmt)
 
         return query
-
-    def __json__(self) -> util.jsondict:
-        return {
-            "output": self.output,
-            "projection": self.projection,
-            "prewarm": self.prewarm,
-            "preparatory_statements": self.preparatory_stmts,
-        }
 
     @override
     def __repr__(self) -> str:
@@ -828,6 +828,9 @@ class _ResultSample:
             case ".json":
                 self._write_json(df, file, writer_args=output_args)
 
+    def __len__(self) -> int:
+        return self.num_executions()
+
     def _write_csv(self, df: pd.DataFrame, file: Path, *, writer_args: dict) -> None:
         if file.is_file():
             df.to_csv(file, mode="a", header=False, index=False, **writer_args)
@@ -870,9 +873,6 @@ class _ResultSample:
             file.parent.mkdir(parents=True, exist_ok=True)
 
         df.to_json(file, index=False, **writer_args)
-
-    def __len__(self) -> int:
-        return self.num_executions()
 
     @override
     def __str__(self) -> str:

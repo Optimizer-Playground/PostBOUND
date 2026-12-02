@@ -376,6 +376,10 @@ class frozendict(collections.UserDict[K, V]):
         self._frozen = True
 
     @override
+    def __hash__(self) -> int:
+        return hash_dict(self)
+
+    @override
     def __setitem__(self, key: K, item: V) -> None:
         if self._frozen:
             raise TypeError("Cannot set frozendict entries after creation")
@@ -386,7 +390,3 @@ class frozendict(collections.UserDict[K, V]):
         if self._frozen:
             raise TypeError("Cannot remove frozendict entries after creation")
         return super().__delitem__(key)
-
-    @override
-    def __hash__(self) -> int:
-        return hash_dict(self)

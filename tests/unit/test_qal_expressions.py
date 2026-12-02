@@ -13,11 +13,14 @@ independent of any registered database.
 
 from __future__ import annotations
 
+import inspect
+
 import pytest
 
 from postbound import parser
 from postbound._core import ColumnReference, TableReference
 from postbound.qal import (
+    AbstractPredicate,
     ArrayAccessExpression,
     ArrayExpression,
     CastExpression,
@@ -28,10 +31,12 @@ from postbound.qal import (
     MathOperator,
     QuantifierExpression,
     QuantifierOperator,
+    SqlExpression,
     StarExpression,
     StaticValueExpression,
     SubqueryExpression,
     WindowExpression,
+    _qal,
     as_expression,
     as_func_expr,
     as_math_expr,
@@ -381,3 +386,51 @@ def test_expression_collector_finds_no_matches() -> None:
     found = expr.accept_visitor(collector)
 
     assert found == set()
+
+
+# -- regression tests --------------------------------------------------------------------------------------
+
+
+def _expression_pickle_corpus() -> list[SqlExpression]:
+    """One instance of every concrete (non-predicate) expression, mostly taken from a parsed query.
+
+    The parser can produce neither keyword arguments nor quantifiers (see the module docstring), and a qualified star
+    would make it warn about the missing schema, so these are built directly.
+    """
+    query = parse(
+        """
+        SELECT 42, 'text', NULL, r.e, CAST(r.b AS numeric(10, 2)), r.c * 2 + 1,
+            count(DISTINCT r.d) FILTER (WHERE r.d > 1), ARRAY[r.a, r.b], r.arr[1], r.arr[1:2],
+            (SELECT max(s.a) FROM s), rank() OVER (PARTITION BY r.a ORDER BY r.b DESC),
+            CASE WHEN r.a = 1 THEN 'x' ELSE 'y' END, CASE r.a WHEN 1 THEN 'one' END
+        FROM r
+        """
+    )
+    parsed = [projection.expression for projection in query.select_clause.targets]
+    keyword_function = FunctionExpression("make_interval", keyword_args={"days": StaticValueExpression(1)})
+    quantifier = QuantifierExpression.all(parse("SELECT s.b FROM s"))
+    star = StarExpression(from_table=R)
+    return [*parsed, keyword_function, quantifier, star]
+
+
+def test_every_expression_unpickled_in_another_session_matches_local_expressions(foreign_session) -> None:
+    """Regression guard for the `TableReference` pickling fix: expressions cache their hash value in `_hash_val`, and
+    pickle used to store that value verbatim. String hashes are salted per interpreter session, so an expression loaded
+    by another session no longer matched equal expressions created there (e.g. in sets or dicts).
+    """
+    expressions = _expression_pickle_corpus()
+    concrete_expressions = {
+        cls
+        for cls in vars(_qal).values()
+        if isinstance(cls, type)
+        and issubclass(cls, SqlExpression)
+        and not issubclass(cls, AbstractPredicate)
+        and not inspect.isabstract(cls)
+    }
+
+    loaded = foreign_session.load(_expression_pickle_corpus)
+
+    assert {type(expr) for expr in expressions} == concrete_expressions
+    assert [type(expr) for expr in loaded] == [type(expr) for expr in expressions]
+    assert loaded == expressions
+    assert [hash(expr) for expr in loaded] == [hash(expr) for expr in expressions]

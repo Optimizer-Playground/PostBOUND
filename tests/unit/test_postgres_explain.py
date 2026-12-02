@@ -823,3 +823,43 @@ def test_postgres_plan_raises_attribute_error_for_truly_unknown_attribute() -> N
 
     with pytest.raises(AttributeError):
         _ = plan.this_attribute_does_not_exist_anywhere
+
+
+# -- regression tests --------------------------------------------------------------------------------------
+
+
+def _explain_pickle_corpus() -> list[PostgresPlan]:
+    return [
+        PostgresPlan(fixture) for fixture in (NESTED_LOOP_JOIN, SUBPLAN_SCALAR, ANALYZE_INDEX_SCAN, PARALLEL_GATHER)
+    ]
+
+
+def test_explain_nodes_unpickled_in_another_session_match_local_nodes(foreign_session) -> None:
+    """Regression guard for the `TableReference` pickling fix: `PostgresExplain` caches its hash value (derived from
+    relation names and conditions) in `_hash_val`, and pickle used to store that value verbatim. String hashes are
+    salted per interpreter session, so nodes loaded by another session no longer matched equal nodes parsed there.
+    """
+    nodes = [plan.query_plan for plan in _explain_pickle_corpus()]
+
+    loaded = [plan.query_plan for plan in foreign_session.load(_explain_pickle_corpus)]
+
+    assert loaded == nodes
+    assert [hash(node) for node in loaded] == [hash(node) for node in nodes]
+    assert [node.explain_data for node in loaded] == [node.explain_data for node in nodes]
+
+
+def test_explain_plans_unpickled_in_another_session_match_local_plans(foreign_session) -> None:
+    """Regression guard for the `QueryPlan` pickling fix: every `PostgresPlan` holds its converted `QueryPlan`, whose
+    plan parameters, estimates and measures could not be unpickled at all (see `test_qep.py`), so neither could the
+    EXPLAIN plans.
+    """
+    plans = _explain_pickle_corpus()
+
+    loaded = foreign_session.load(_explain_pickle_corpus)
+
+    assert loaded == plans
+    assert [hash(plan) for plan in loaded] == [hash(plan) for plan in plans]
+    assert [plan.as_qep() for plan in loaded] == [plan.as_qep() for plan in plans]
+    assert [repr(node.estimates) for plan in loaded for node in plan.as_qep().iternodes()] == [
+        repr(node.estimates) for plan in plans for node in plan.as_qep().iternodes()
+    ]

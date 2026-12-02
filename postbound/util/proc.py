@@ -28,13 +28,13 @@ class ProcResult(str):
         The exit code of the process.
     """
 
+    def __new__(cls, out_data: str, err_data: str, exit_code: int):
+        return str.__new__(cls, out_data)
+
     def __init__(self, out_data: str, err_data: str, exit_code: int) -> None:
         self.out_data = out_data
         self.err_data = err_data
         self.exit_code = exit_code
-
-    def __new__(cls, out_data: str, err_data: str, exit_code: int):
-        return str.__new__(cls, out_data)
 
     def echo(self) -> None:
         """Provides the contents of stdout and stderr in a format for debugging by humans."""

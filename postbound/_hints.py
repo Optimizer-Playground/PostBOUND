@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import math
 import warnings
 from collections.abc import Collection, Container, Iterable, Sequence
@@ -70,6 +71,59 @@ class PhysicalOperatorAssignment:
         self.join_operators: dict[frozenset[TableReference], JoinOperatorAssignment] = {}
         self.intermediate_operators: dict[frozenset[TableReference], IntermediateOperator] = {}
         self.scan_operators: dict[TableReference, ScanOperatorAssignment] = {}
+
+    def __json__(self) -> jsondict:
+        jsonized = {
+            "global_settings": [],
+            "scan_operators": [
+                {"table": scan.table, "operator": scan.operator} for scan in self.scan_operators.values()
+            ],
+            "join_operators": [
+                {"intermediate": join.join, "operator": join.operator} for join in self.join_operators.values()
+            ],
+            "intermediate_operators": [
+                {"intermediate": intermediate, "operator": op}
+                for intermediate, op in self.intermediate_operators.items()
+            ],
+        }
+
+        global_settings: list[dict] = []
+        for operator, enabled in self.global_settings.items():
+            match operator:
+                case ScanOperator():
+                    global_settings.append({"operator": operator, "enabled": enabled, "kind": "scan"})
+                case JoinOperator():
+                    global_settings.append({"operator": operator, "enabled": enabled, "kind": "join"})
+                case IntermediateOperator():
+                    global_settings.append(
+                        {
+                            "operator": operator,
+                            "enabled": enabled,
+                            "kind": "intermediate",
+                        }
+                    )
+        jsonized["global_settings"] = global_settings
+
+        return jsonized
+
+    @override
+    def __hash__(self) -> int:
+        return hash(
+            (
+                util.hash_dict(self.global_settings),
+                util.hash_dict(self.scan_operators),
+                util.hash_dict(self.join_operators),
+            )
+        )
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self.global_settings == other.global_settings
+            and self.scan_operators == other.scan_operators
+            and self.join_operators == other.join_operators
+        )
 
     def get_globally_enabled_operators(self, include_by_default: bool = True) -> frozenset[PhysicalOperator]:
         """Provides all operators that are enabled globally.
@@ -471,40 +525,6 @@ class PhysicalOperatorAssignment:
 
         return "\n".join(lines)
 
-    def __json__(self) -> jsondict:
-        jsonized = {
-            "global_settings": [],
-            "scan_operators": [
-                {"table": scan.table, "operator": scan.operator} for scan in self.scan_operators.values()
-            ],
-            "join_operators": [
-                {"intermediate": join.join, "operator": join.operator} for join in self.join_operators.values()
-            ],
-            "intermediate_operators": [
-                {"intermediate": intermediate, "operator": op}
-                for intermediate, op in self.intermediate_operators.items()
-            ],
-        }
-
-        global_settings: list[dict] = []
-        for operator, enabled in self.global_settings.items():
-            match operator:
-                case ScanOperator():
-                    global_settings.append({"operator": operator, "enabled": enabled, "kind": "scan"})
-                case JoinOperator():
-                    global_settings.append({"operator": operator, "enabled": enabled, "kind": "join"})
-                case IntermediateOperator():
-                    global_settings.append(
-                        {
-                            "operator": operator,
-                            "enabled": enabled,
-                            "kind": "intermediate",
-                        }
-                    )
-        jsonized["global_settings"] = global_settings
-
-        return jsonized
-
     def __bool__(self) -> bool:
         return (
             bool(self.global_settings)
@@ -542,25 +562,6 @@ class PhysicalOperatorAssignment:
             return self.join_operators.get(frozenset(item), None)
         else:
             return None
-
-    @override
-    def __hash__(self) -> int:
-        return hash(
-            (
-                util.hash_dict(self.global_settings),
-                util.hash_dict(self.scan_operators),
-                util.hash_dict(self.join_operators),
-            )
-        )
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self.global_settings == other.global_settings
-            and self.scan_operators == other.scan_operators
-            and self.join_operators == other.join_operators
-        )
 
     @override
     def __repr__(self) -> str:
@@ -668,6 +669,17 @@ class PlanParameterization:
         Indicates whether the optimizer should only consider sequential plans, parallel plans, or leave the decision to the
         optimizer (*None*). The default is *None*.
         """
+
+    def __json__(self) -> jsondict:
+        return {
+            "cardinalities": [
+                {"intermediate": intermediate, "cardinality": card} for intermediate, card in self.cardinalities.items()
+            ],
+            "parallel_workers": [
+                {"intermediate": intermediate, "workers": workers}
+                for intermediate, workers in self.parallel_workers.items()
+            ],
+        }
 
     def add_cardinality(self, tables: Iterable[TableReference], cardinality: Cardinality | int | float) -> Self:
         """Assigns a specific cardinality hint to a (join of) tables.
@@ -821,17 +833,6 @@ class PlanParameterization:
                 lines.append(f"{padding * 2}+- {{{intermediate}}}: {workers}")
         return "\n".join(lines)
 
-    def __json__(self) -> jsondict:
-        return {
-            "cardinalities": [
-                {"intermediate": intermediate, "cardinality": card} for intermediate, card in self.cardinalities.items()
-            ],
-            "parallel_workers": [
-                {"intermediate": intermediate, "workers": workers}
-                for intermediate, workers in self.parallel_workers.items()
-            ],
-        }
-
     @override
     def __repr__(self) -> str:
         return str(self)
@@ -870,6 +871,30 @@ class ScanOperatorAssignment:
         self._hash_val = hash((self._operator, self._table, self._parallel_workers))
 
     __match_args__ = ("operator", "table", "parallel_workers")
+
+    def __json__(self) -> jsondict:
+        return {
+            "operator": self.operator.value,
+            "table": self.table,
+            "parallel_workers": self.parallel_workers,
+        }
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (self.__class__, (self._operator, self._table, self._parallel_workers))
+
+    @override
+    def __hash__(self) -> int:
+        return self._hash_val
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self.operator == other.operator
+            and self.table == other.table
+            and self.parallel_workers == other.parallel_workers
+        )
 
     @property
     def operator(self) -> ScanOperator:
@@ -915,27 +940,7 @@ class ScanOperatorAssignment:
         str
             A string representation of the assignment
         """
-        return f"USING {self.operator}" if self.operator else ""
-
-    def __json__(self) -> jsondict:
-        return {
-            "operator": self.operator.value,
-            "table": self.table,
-            "parallel_workers": self.parallel_workers,
-        }
-
-    @override
-    def __hash__(self) -> int:
-        return self._hash_val
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self.operator == other.operator
-            and self.table == other.table
-            and self.parallel_workers == other.parallel_workers
-        )
+        return f"USING {self.operator}"
 
     @override
     def __repr__(self) -> str:
@@ -988,6 +993,34 @@ class JoinOperatorAssignment:
         self._hash_val = hash((self._operator, self._join, self._parallel_workers))
 
     __match_args__ = ("operator", "join", "parallel_workers")
+
+    def __json__(self) -> jsondict:
+        return {
+            "directional": self.is_directional(),
+            "operator": self.operator.value,
+            "join": self.join,
+            "parallel_workers": self.parallel_workers,
+        }
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (
+            functools.partial(self.__class__, parallel_workers=self._parallel_workers),
+            (self._operator, self._join),
+        )
+
+    @override
+    def __hash__(self) -> int:
+        return self._hash_val
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self._operator == other._operator
+            and self._join == other._join
+            and self._parallel_workers == other._parallel_workers
+        )
 
     @property
     def operator(self) -> JoinOperator:
@@ -1045,7 +1078,7 @@ class JoinOperatorAssignment:
         str
             A string representation of the assignment.
         """
-        return f"USING {self.operator}" if self.operator else ""
+        return f"USING {self.operator}"
 
     def is_directional(self) -> bool:
         """Checks, whether this assignment contains directional information, i.e. regarding inner and outer relation.
@@ -1057,27 +1090,6 @@ class JoinOperatorAssignment:
             be the outer relationship
         """
         return False
-
-    def __json__(self) -> jsondict:
-        return {
-            "directional": self.is_directional(),
-            "operator": self.operator.value,
-            "join": self.join,
-            "parallel_workers": self.parallel_workers,
-        }
-
-    @override
-    def __hash__(self) -> int:
-        return self._hash_val
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self._operator == other._operator
-            and self._join == other._join
-            and self._parallel_workers == other._parallel_workers
-        )
 
     @override
     def __repr__(self) -> str:
@@ -1137,6 +1149,34 @@ class DirectionalJoinOperatorAssignment(JoinOperatorAssignment):
 
     __match_args__ = ("operator", "outer", "inner", "parallel_workers")
 
+    @override
+    def __json__(self) -> jsondict:
+        return {
+            "directional": True,
+            "operator": self.operator,
+            "inner": self.inner,
+            "outer": self.outer,
+            "parallel_workers": self.parallel_workers,
+        }
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (
+            functools.partial(self.__class__, parallel_workers=self._parallel_workers),
+            (self._operator, self._inner, self._outer),
+        )
+
+    __hash__ = JoinOperatorAssignment.__hash__
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self._inner == other._inner
+            and self._outer == other._outer
+            and super().__eq__(other)
+        )
+
     @property
     def inner(self) -> frozenset[TableReference]:
         """Get the inner relation of the join.
@@ -1162,27 +1202,6 @@ class DirectionalJoinOperatorAssignment(JoinOperatorAssignment):
     @override
     def is_directional(self) -> bool:
         return True
-
-    @override
-    def __json__(self) -> jsondict:
-        return {
-            "directional": True,
-            "operator": self.operator,
-            "inner": self.inner,
-            "outer": self.outer,
-            "parallel_workers": self.parallel_workers,
-        }
-
-    __hash__ = JoinOperatorAssignment.__hash__
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self._inner == other._inner
-            and self._outer == other._outer
-            and super().__eq__(other)
-        )
 
 
 class HintType(Enum):
@@ -1317,6 +1336,46 @@ class JoinTree[JoinTreeAnnotation](Container[TableReference]):
         self._inner = inner_child
         self._annotation = annotation
         self._hash_val = hash((base_table, outer_child, inner_child))
+
+    def __json__(self) -> jsondict:
+        if self.is_scan():
+            return {
+                "type": "scan_node",
+                "table": self._table,
+                "annotation": self._annotation,
+            }
+        return {
+            "type": "join_node",
+            "outer": self._outer,
+            "inner": self._inner,
+            "annotation": self._annotation,
+        }
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (
+            functools.partial(
+                self.__class__,
+                base_table=self._table,
+                outer_child=self._outer,
+                inner_child=self._inner,
+                annotation=self._annotation,
+            ),
+            (),
+        )
+
+    @override
+    def __hash__(self) -> int:
+        return self._hash_val
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self._table == other._table
+            and self._outer == other._outer
+            and self._inner == other._inner
+        )
 
     @property
     def base_table(self) -> TableReference:
@@ -1576,6 +1635,16 @@ class JoinTree[JoinTreeAnnotation](Container[TableReference]):
         assert self._outer is not None and self._inner is not None
         return list(self._outer.iterjoins()) + list(self._inner.iterjoins()) + [self]
 
+    def __bool__(self) -> bool:
+        return not self.is_empty()
+
+    @override
+    def __contains__(self, item: TableReference) -> bool:
+        return self.lookup(item) is not None
+
+    def __len__(self) -> int:
+        return len(self.tables())
+
     def _init_empty_join_tree(
         self,
         partner: JoinTree[JoinTreeAnnotation] | TableReference,
@@ -1589,43 +1658,6 @@ class JoinTree[JoinTreeAnnotation](Container[TableReference]):
         if annotation is not None:
             partner = partner.update_annotation(annotation)
         return partner
-
-    def __json__(self) -> jsondict:
-        if self.is_scan():
-            return {
-                "type": "scan_node",
-                "table": self._table,
-                "annotation": self._annotation,
-            }
-        return {
-            "type": "join_node",
-            "outer": self._outer,
-            "inner": self._inner,
-            "annotation": self._annotation,
-        }
-
-    def __bool__(self) -> bool:
-        return not self.is_empty()
-
-    @override
-    def __contains__(self, item: TableReference) -> bool:
-        return self.lookup(item) is not None
-
-    def __len__(self) -> int:
-        return len(self.tables())
-
-    @override
-    def __hash__(self) -> int:
-        return self._hash_val
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self._table == other._table
-            and self._outer == other._outer
-            and self._inner == other._inner
-        )
 
     @override
     def __repr__(self) -> str:

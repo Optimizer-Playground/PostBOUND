@@ -79,6 +79,9 @@ class OptimizationPipeline(abc.ABC):
       necessary.
     """
 
+    def __json__(self) -> jsondict:
+        return self.describe()
+
     @abc.abstractmethod
     def query_execution_plan(self, query: SqlQuery) -> QueryPlan:
         """Applies the current pipeline configuration to obtain an optimized plan for the input query.
@@ -303,9 +306,6 @@ class OptimizationPipeline(abc.ABC):
             The actual description
         """
         raise NotImplementedError
-
-    def __json__(self) -> jsondict:
-        return self.describe()
 
 
 class IntegratedOptimizationPipeline(OptimizationPipeline):

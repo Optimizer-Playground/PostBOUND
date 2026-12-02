@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import collections
 import copy
+import functools
+import inspect
 import math
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from numbers import Number
-from typing import Any, Literal, override
+from typing import Any, ClassVar, Literal, Self, override
 
 from . import util
 from ._core import Cardinality, ColumnReference, Cost, JoinOperator, PhysicalOperator, ScanOperator, TableReference
@@ -92,7 +94,16 @@ class SortKey:
             raise ValueError("Sort key must contain at least one column")
         self._ascending = ascending
 
-    __match_args___ = ("equivalence_class", "ascending")
+    def __json__(self) -> jsondict:
+        return {"equivalence_class": self._members, "ascending": self._ascending}
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, type(self)) and self._members == other._members and self._ascending == other._ascending
+
+    @override
+    def __hash__(self) -> int:
+        return hash((self._members, self._ascending))
 
     @property
     def column(self) -> SqlExpression:
@@ -129,22 +140,13 @@ class SortKey:
             raise ValueError("Cannot merge sort keys with different sort orders")
         return SortKey(self._members | other._members, ascending=self.ascending)
 
-    def __json__(self) -> jsondict:
-        return {"equivalence_class": self._members, "ascending": self._ascending}
+    __match_args___ = ("equivalence_class", "ascending")
 
     def __len__(self) -> int:
         return len(self._members)
 
     def __contains__(self, item: object) -> bool:
         return self.is_compatible_with(item) if isinstance(item, (ColumnReference, SortKey)) else False
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, type(self)) and self._members == other._members and self._ascending == other._ascending
-
-    @override
-    def __hash__(self) -> int:
-        return hash((self._members, self._ascending))
 
     @override
     def __repr__(self) -> str:
@@ -161,7 +163,167 @@ class SortKey:
         return f"{member}{suffix}"
 
 
-class PlanParams:
+class _PlanMetadata:
+    """Shared implementation of `PlanParams`, `PlanEstimates` and `PlanMeasures`.
+
+    All three store their data in a single dict. Each entry is available through item access (``metadata["key"]``) as
+    well as through attribute access (``metadata.key``), both for reading and for writing, and both views always agree.
+    The predefined entries of a subclass are the keyword-only parameters of its constructor (plus those of its base
+    classes). They are collected automatically in `_PREDEFINED_KEYS` and each one must be exposed through a property
+    that reads the entry of the same name. To keep the two views consistent, all other entries must not shadow any
+    member of the class: otherwise, ``metadata.tables`` would return the `tables` method while ``metadata["tables"]``
+    returns the entry. Such keys are rejected. Since the check runs whenever an entry is set, it also covers members
+    that are attached to the class later on (``PlanParams.custom_method = ...``). Entries that existed *before* such a
+    member was attached cannot be checked anymore; their attribute access returns the new member.
+
+    This class is an implementation detail and not part of the public API.
+    """
+
+    _PREDEFINED_KEYS: ClassVar[frozenset[str]] = frozenset()
+    """The entries that every instance provides. Computed for each subclass from its constructor signature."""
+
+    @override
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        constructor_keys = {
+            name
+            for name, parameter in inspect.signature(cls.__init__).parameters.items()
+            if parameter.kind is inspect.Parameter.KEYWORD_ONLY
+        }
+        cls._PREDEFINED_KEYS = cls._PREDEFINED_KEYS | constructor_keys
+        for key in cls._PREDEFINED_KEYS:
+            if not isinstance(getattr(cls, key, None), property):
+                raise TypeError(f"Predefined key '{key}' of {cls.__name__} must be exposed through a property")
+
+    def __init__(self, params: dict[str, Any]) -> None:
+        for key in params:
+            self._check_key(key)
+        object.__setattr__(self, "_params", params)
+
+    @override
+    def __reduce__(self) -> tuple:
+        return (functools.partial(type(self), **self._params), ())
+
+    def __copy__(self) -> Self:
+        return type(self)(**self._params)
+
+    def __deepcopy__(self, memo: dict[int, object] | None = None) -> Self:
+        return type(self)(**copy.deepcopy(self._params, memo))
+
+    def __json__(self) -> jsondict:
+        return self._params
+
+    def get(self, key: str, default: Any = None) -> Any:
+        """Retrieves the value of a specific entry.
+
+        This is similar to the *dict.get* method. An important distinction is that we never raise an error if there is no
+        entry with the given key. Instead, we return the default value, which is *None* by default. The same applies to
+        entries that are *NaN*.
+
+        Parameters
+        ----------
+        key : str
+            The entry name
+        default : Any, optional
+            The default value to return if the entry is not found. Defaults to *None*.
+
+        Returns
+        -------
+        Any
+            The entry value if it exists, otherwise the default value.
+        """
+        value = self._params.get(key, default)
+        if isinstance(value, float) and math.isnan(value):
+            return default
+        return value
+
+    def items(self) -> Iterable[tuple[str, Any]]:
+        """Provides all entries as key-value pairs, similar to the *dict.items* method."""
+        return self._params.items()
+
+    def update(self, items: Mapping[str, Any]) -> Self:
+        """Creates a new object with updated entries.
+
+        Parameters
+        ----------
+        items : Mapping[str, Any]
+            The entries to add or replace.
+
+        Returns
+        -------
+        Self
+            The updated copy. The current object is not modified.
+
+        Raises
+        ------
+        ValueError
+            If one of the new keys would shadow a method or property of the class.
+        """
+        updated_items = dict(self._params)
+        updated_items.update(items)
+        return type(self)(**updated_items)
+
+    def clone(self, *, deep: bool = False) -> Self:
+        """Creates a copy of the current object.
+
+        Parameters
+        ----------
+        deep : bool, optional
+            Whether to create a deep copy of all entries. Defaults to *False*.
+
+        Returns
+        -------
+        Self
+            The copy.
+        """
+        return self.__deepcopy__({}) if deep else self.__copy__()
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._params
+
+    def __getitem__(self, key: str) -> Any:
+        return self._params[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self._check_key(key)
+        self._params[key] = value
+
+    def __getattr__(self, name: str) -> Any:
+        # Only called if the regular attribute lookup failed. While unpickling or copying, Python inspects instances
+        # whose _params have not been set yet. These must behave like regular objects without the attribute.
+        if name == "_params":
+            raise AttributeError(name)
+        try:
+            return self._params[name]
+        except KeyError:
+            raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'") from None
+
+    @override
+    def __setattr__(self, name: str, value: Any) -> None:
+        self[name] = value
+
+    def _check_key(self, key: str) -> None:
+        """Ensures that an entry with the given key can also be accessed as an attribute."""
+        if not isinstance(key, str):
+            raise TypeError(f"Keys must be strings, not {type(key).__name__}: {key!r}")
+        # _params is an instance attribute, so the class does not know about it
+        shadows_member = key == "_params" or (key not in self._PREDEFINED_KEYS and hasattr(type(self), key))
+        if shadows_member:
+            raise ValueError(
+                f"Cannot use '{key}' as a key of {type(self).__name__}, because it would shadow the member of the same "
+                "name. Choose a different key."
+            )
+
+    @override
+    def __repr__(self) -> str:
+        return str(self)
+
+    @override
+    def __str__(self) -> str:
+        return str(self._params)
+
+
+class PlanParams(_PlanMetadata):
     """Plan parameters contain additional "structural" metadata about the operators in a query plan.
 
     This information is mostly concerned with how the operator should function, e.g. which table it should scan, or which index
@@ -169,6 +331,9 @@ class PlanParams:
 
     In addition to the pre-defined attributes, users can attach arbitrary metadata using a dict-like access into the
     parameters, e.g. ``params["custom"] = 42``.
+
+    Each entry is available both as an item (``params["custom"]``) and as an attribute (``params.custom``), and both views
+    always agree. Therefore, keys that would shadow a method or property of the class (e.g. ``tables``) are rejected.
 
     Parameters
     ----------
@@ -196,6 +361,11 @@ class PlanParams:
         build the table or to structure the memo.
     **kwargs
         Additional metadata that should be attached to the plan parameters.
+
+    Raises
+    ------
+    ValueError
+        If a key of the additional parameters would shadow a method or property of the class.
     """
 
     def __init__(
@@ -209,15 +379,17 @@ class PlanParams:
         lookup_key: SqlExpression | None = None,
         **kwargs,
     ) -> None:
-        self._params: dict[str, Any] = {
-            "base_table": base_table,
-            "filter_predicate": filter_predicate,
-            "sort_keys": tuple(sort_keys) if sort_keys else tuple(),
-            "parallel_workers": parallel_workers if parallel_workers else 0,
-            "index": index if index else "",
-            "lookup_key": lookup_key if lookup_key else None,
-            **kwargs,
-        }
+        super().__init__(
+            {
+                "base_table": base_table,
+                "filter_predicate": filter_predicate,
+                "sort_keys": tuple(sort_keys) if sort_keys else tuple(),
+                "parallel_workers": parallel_workers if parallel_workers else 0,
+                "index": index if index else "",
+                "lookup_key": lookup_key if lookup_key else None,
+                **kwargs,
+            }
+        )
 
     @property
     def base_table(self) -> TableReference | None:
@@ -313,100 +485,8 @@ class PlanParams:
         """
         return self.filter_predicate.columns() if self.filter_predicate else set()
 
-    def get(self, key: str, default: Any = None) -> Any:
-        """Retrieves the value of a specific key from the parameters.
 
-        This is similar to the *dict.get* method. An important distinction is that we never raise an error if there is no
-        parameter with the given key. Instead, we return the default value, which is *None* by default.
-
-        Parameters
-        ----------
-        key : str
-            The parameter name
-        default : Any, optional
-            The default value to return if the parameter is not found. Defaults to *None*.
-
-        Returns
-        -------
-        Any
-            The parameter value if it exists, otherwise the default value.
-        """
-        value = self._params.get(key, default)
-        if isinstance(value, float) and math.isnan(value):
-            return default
-        return value
-
-    def items(self) -> Iterable[tuple[str, Any]]:
-        """Provides all metadata that is currently stored in the parameters as key-value pairs, similar to *dict.items*"""
-        return self._params.items()
-
-    def update(self, items: Mapping[str, Any]) -> PlanParams:
-        """Creates a new plan parameters object with updated values."""
-        updated_items = dict(self._params)
-        updated_items.update(items)
-        return PlanParams(**updated_items)
-
-    def clone(self, *, deep: bool = False) -> PlanParams:
-        """Creates a copy of the current plan parameters.
-
-        Parameters
-        ----------
-        deep : bool, optional
-            Whether to create a deep copy of all parameters. Defaults to *False*.
-
-        Returns
-        -------
-        PlanParams
-            The copied parameters.
-        """
-        return self.__deepcopy__({}) if deep else self.__copy__()
-
-    def __json__(self) -> jsondict:
-        return self._params
-
-    def __copy__(self) -> PlanParams:
-        return PlanParams(**self._params)
-
-    def __deepcopy__(self, memo: dict[int, object] | None = None) -> PlanParams:
-        params = copy.deepcopy(self._params, memo)
-        return PlanParams(**params)
-
-    def __contains__(self, key: object) -> bool:
-        params = object.__getattribute__(self, "_params")
-        return key in params
-
-    @override
-    def __getattribute__(self, name: str) -> Any:
-        params = object.__getattribute__(self, "_params")
-        if name == "_params":
-            return params
-        if name in params:
-            return params[name]
-        return object.__getattribute__(self, name)
-
-    @override
-    def __setattr__(self, name, value) -> None:
-        if name == "_params":
-            return object.__setattr__(self, name, value)
-        params = object.__getattribute__(self, "_params")
-        params[name] = value
-
-    def __getitem__(self, key: str) -> Any:
-        return self._params[key]
-
-    def __setitem__(self, key: str, value: Any) -> None:
-        self._params[key] = value
-
-    @override
-    def __repr__(self) -> str:
-        return str(self)
-
-    @override
-    def __str__(self) -> str:
-        return str(self._params)
-
-
-class PlanEstimates:
+class PlanEstimates(_PlanMetadata):
     """Plan estimates provide the optimizer's view on a specific (sub-)plan.
 
     This includes the estimated cardinality and cost of the plan. The cardinality is the number of tuples that are expected to
@@ -418,6 +498,9 @@ class PlanEstimates:
     In addition to the pre-defined attributes, users can attach arbitrary metadata using a dict-like access into the
     parameters, e.g. ``estimates["custom"] = 42``.
 
+    Each entry is available both as an item (``estimates["custom"]``) and as an attribute (``estimates.custom``), and both views
+    always agree. Therefore, keys that would shadow a method or property of the class (e.g. ``clone``) are rejected.
+
     Parameters
     ----------
     cardinality : Cardinality, optional
@@ -427,6 +510,11 @@ class PlanEstimates:
         estimate is available, *NaN* can be used.
     **kwargs
         Additional metadata that should be attached to the plan estimates.
+
+    Raises
+    ------
+    ValueError
+        If a key of the additional estimates would shadow a method or property of the class.
 
     Notes
     -----
@@ -444,7 +532,7 @@ class PlanEstimates:
         **kwargs,
     ) -> None:
         cardinality = Cardinality.of(cardinality)
-        self._params: dict[str, Any] = {"cardinality": cardinality, "cost": cost, **kwargs}
+        super().__init__({"cardinality": cardinality, "cost": cost, **kwargs})
 
     @property
     def cardinality(self) -> Cardinality:
@@ -459,103 +547,10 @@ class PlanEstimates:
     @property
     def additional_estimates(self) -> dict[str, Any]:
         """Get all additional estimates that are not part of the well-defined attributes."""
-        reserved_keys = ["cardinality", "cost"]
-        return {k: v for k, v in self._params.items() if k not in reserved_keys}
-
-    def get(self, key: str, default: Any = None) -> Any:
-        """Retrieves the value of a specific key from the estimates.
-
-        This is similar to the *dict.get* method. An important distinction is that we never raise an error if there is no
-        parameter with the given key. Instead, we return the default value, which is *None* by default.
-
-        Parameters
-        ----------
-        key : str
-            The parameter name
-        default : Any, optional
-            The default value to return if the parameter is not found. Defaults to *None*.
-
-        Returns
-        -------
-        Any
-            The parameter value if it exists, otherwise the default value.
-        """
-        value = self._params.get(key, default)
-        if isinstance(value, float) and math.isnan(value):
-            return default
-        return value
-
-    def items(self) -> Iterable[tuple[str, Any]]:
-        """Provides all estimates as key-value pairs, similar to the *dict.items* method."""
-        return self._params.items()
-
-    def update(self, items: Mapping[str, Any]) -> PlanEstimates:
-        """Creates a new plan estimates object with updated values."""
-        updated_items = dict(self._params)
-        updated_items.update(items)
-        return PlanEstimates(**updated_items)
-
-    def clone(self, *, deep: bool = False) -> PlanEstimates:
-        """Creates a copy of the current plan estimates.
-
-        Parameters
-        ----------
-        deep : bool, optional
-            Whether to create a deep copy of all estimates. Defaults to *False*.
-
-        Returns
-        -------
-        PlanEstimates
-            The copied estimates.
-        """
-        return self.__deepcopy__({}) if deep else self.__copy__()
-
-    def __json__(self) -> jsondict:
-        return self._params
-
-    def __copy__(self) -> PlanEstimates:
-        return PlanEstimates(**self._params)
-
-    def __deepcopy__(self, memo: dict[int, object] | None = None) -> PlanEstimates:
-        params = copy.deepcopy(self._params, memo)
-        return PlanEstimates(**params)
-
-    def __contains__(self, key: object) -> bool:
-        params = object.__getattribute__(self, "_params")
-        return key in params
-
-    @override
-    def __getattribute__(self, name: str) -> Any:
-        params = object.__getattribute__(self, "_params")
-        if name == "_params":
-            return params
-        if name in params:
-            return params[name]
-        return object.__getattribute__(self, name)
-
-    @override
-    def __setattr__(self, name, value) -> None:
-        if name == "_params":
-            return object.__setattr__(self, name, value)
-        params = object.__getattribute__(self, "_params")
-        params[name] = value
-
-    def __getitem__(self, key: str) -> Any:
-        return self._params[key]
-
-    def __setitem__(self, key: str, value: Any) -> None:
-        self._params[key] = value
-
-    @override
-    def __repr__(self) -> str:
-        return str(self)
-
-    @override
-    def __str__(self) -> str:
-        return str(self._params)
+        return {k: v for k, v in self._params.items() if k not in self._PREDEFINED_KEYS}
 
 
-class PlanMeasures:
+class PlanMeasures(_PlanMetadata):
     """Plan measures provide actual execution statistics of a specific (sub-)plan.
 
     Typically, this includes the actual cardinality of the result set as well as the execution time of the operator.
@@ -563,6 +558,9 @@ class PlanMeasures:
 
     Other than the pre-defined attributes, users can attach arbitrary metadata using a dict-like access into the parameters,
     e.g. ``measures["custom"] = 42``.
+
+    Each entry is available both as an item (``measures["custom"]``) and as an attribute (``measures.custom``), and both views
+    always agree. Therefore, keys that would shadow a method or property of the class (e.g. ``clone``) are rejected.
 
     Parameters
     ----------
@@ -579,6 +577,11 @@ class PlanMeasures:
         measurement is available, *None* can be used.
     **kwargs
         Additional metadata that should be attached to the plan measures.
+
+    Raises
+    ------
+    ValueError
+        If a key of the additional measures would shadow a method or property of the class.
 
     Notes
     -----
@@ -598,13 +601,15 @@ class PlanMeasures:
         **kwargs,
     ) -> None:
         cardinality = Cardinality.of(cardinality)
-        self._params: dict[str, Any] = {
-            "cardinality": cardinality,
-            "execution_time": execution_time,
-            "cache_hits": cache_hits,
-            "cache_misses": cache_misses,
-            **kwargs,
-        }
+        super().__init__(
+            {
+                "cardinality": cardinality,
+                "execution_time": execution_time,
+                "cache_hits": cache_hits,
+                "cache_misses": cache_misses,
+                **kwargs,
+            }
+        )
 
     @property
     def cardinality(self) -> Cardinality:
@@ -635,103 +640,10 @@ class PlanMeasures:
     @property
     def additional_measures(self) -> dict[str, Any]:
         """Get all additional estimates that are not part of the well-defined attributes."""
-        reserved_keys = ["cardinality", "execution_time", "cache_hits", "cache_misses"]
-        return {k: v for k, v in self._params.items() if k not in reserved_keys}
-
-    def get(self, key: str, default: Any = None) -> Any:
-        """Retrieves the value of a specific key from the measures.
-
-        This is similar to the *dict.get* method. An important distinction is that we never raise an error if there is no
-        parameter with the given key. Instead, we return the default value, which is *None* by default.
-
-        Parameters
-        ----------
-        key : str
-            The parameter name
-        default : Any, optional
-            The default value to return if the parameter is not found. Defaults to *None*.
-
-        Returns
-        -------
-        Any
-            The parameter value if it exists, otherwise the default value.
-        """
-        value = self._params.get(key, default)
-        if isinstance(value, float) and math.isnan(value):
-            return default
-        return value
-
-    def items(self) -> Iterable[tuple[str, Any]]:
-        """Provides all measures as key-value pairs, similar to the *dict.items* method."""
-        return self._params.items()
-
-    def update(self, items: Mapping[str, Any]) -> PlanMeasures:
-        """Creates a new plan measures object with updated values."""
-        updated_items = dict(self._params)
-        updated_items.update(items)
-        return PlanMeasures(**updated_items)
-
-    def clone(self, *, deep: bool = False) -> PlanMeasures:
-        """Creates a copy of the current plan measures.
-
-        Parameters
-        ----------
-        deep : bool, optional
-            Whether to create a deep copy of all measures. Defaults to *False*.
-
-        Returns
-        -------
-        PlanMeasures
-            The copied measures.
-        """
-        return self.__deepcopy__({}) if deep else self.__copy__()
-
-    def __json__(self) -> jsondict:
-        return self._params
-
-    def __copy__(self) -> PlanMeasures:
-        return PlanMeasures(**self._params)
-
-    def __deepcopy__(self, memo: dict[int, object] | None = None) -> PlanMeasures:
-        params = copy.deepcopy(self._params, memo)
-        return PlanMeasures(**params)
-
-    def __contains__(self, key: object) -> bool:
-        params = object.__getattribute__(self, "_params")
-        return key in params
-
-    @override
-    def __getattribute__(self, name: str) -> Any:
-        params = object.__getattribute__(self, "_params")
-        if name == "_params":
-            return params
-        if name in params:
-            return params[name]
-        return object.__getattribute__(self, name)
-
-    @override
-    def __setattr__(self, name, value) -> None:
-        if name == "_params":
-            return object.__setattr__(self, name, value)
-        params = object.__getattribute__(self, "_params")
-        params[name] = value
-
-    def __getitem__(self, key: str) -> Any:
-        return self._params[key]
-
-    def __setitem__(self, key: str, value: Any) -> None:
-        self._params[key] = value
+        return {k: v for k, v in self._params.items() if k not in self._PREDEFINED_KEYS}
 
     def __bool__(self) -> bool:
         return any(not math.isnan(v) if isinstance(v, Number) else (v is not None) for v in self._params.values())
-
-    @override
-    def __repr__(self) -> str:
-        return str(self)
-
-    @override
-    def __str__(self) -> str:
-        return str(self._params)
 
 
 @dataclass(frozen=True)
@@ -751,6 +663,15 @@ class Subplan:
 
     root: QueryPlan
     target_name: str = ""
+
+    def __json__(self) -> jsondict:
+        return {"root": self.root, "target_name": self.target_name}
+
+    def __copy__(self) -> Subplan:
+        return Subplan(self.root.clone(deep=False), self.target_name)
+
+    def __deepcopy__(self, memo: dict[int, object] | None = None) -> Subplan:
+        return Subplan(self.root.clone(deep=True), self.target_name)
 
     def tables(self) -> set[TableReference]:
         """Provide all tables that are referenced at some point in the subplan.
@@ -779,15 +700,6 @@ class Subplan:
             The copied subplan.
         """
         return self.__deepcopy__({}) if deep else self.__copy__()
-
-    def __json__(self) -> jsondict:
-        return {"root": self.root, "target_name": self.target_name}
-
-    def __copy__(self) -> Subplan:
-        return Subplan(self.root.clone(deep=False), self.target_name)
-
-    def __deepcopy__(self, memo: dict[int, object] | None = None) -> Subplan:
-        return Subplan(self.root.clone(deep=True), self.target_name)
 
 
 class QueryPlan:
@@ -1026,6 +938,53 @@ class QueryPlan:
         self._estimates = estimates
         self._measures = measures
         self._subplan = subplan
+
+    def __json__(self) -> jsondict:
+        return {
+            "node_type": self.node_type,
+            "operator": self.operator,
+            "children": self.children,
+            "plan_params": self._plan_params,
+            "estimates": self._estimates,
+            "measures": self._measures,
+            "subplan": self._subplan,
+        }
+
+    def __copy__(self) -> QueryPlan:
+        return QueryPlan(
+            self._node_type,
+            operator=self._operator,
+            children=self._children,
+            plan_params=self._plan_params.clone(deep=False),
+            estimates=self._estimates.clone(deep=False),
+            measures=self._measures.clone(deep=False) if self._measures else None,
+            subplan=self._subplan.clone(deep=False) if self._subplan else None,
+        )
+
+    def __deepcopy__(self, memo: dict[int, object] | None = None) -> QueryPlan:
+        return QueryPlan(
+            self._node_type,
+            operator=self._operator,
+            children=[child.__deepcopy__(memo) for child in self._children],
+            plan_params=self._plan_params.clone(deep=True),
+            estimates=self._estimates.clone(deep=True),
+            measures=self._measures.clone(deep=True) if self._measures else None,
+            subplan=self._subplan.clone(deep=True) if self._subplan else None,
+        )
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, type(self))
+            and self._node_type == other._node_type
+            and self.base_table == other.base_table
+            and self._plan_params.index == other._plan_params.index
+            and self._children == other._children
+        )
+
+    @override
+    def __hash__(self) -> int:
+        return hash((self.node_type, self.base_table, self._plan_params.index, tuple(self._children)))
 
     @property
     def node_type(self) -> str:
@@ -1955,39 +1914,6 @@ class QueryPlan:
     def clone(self, *, deep: bool = False) -> QueryPlan:
         return self.__deepcopy__({}) if deep else self.__copy__()
 
-    def __json__(self) -> jsondict:
-        return {
-            "node_type": self.node_type,
-            "operator": self.operator,
-            "children": self.children,
-            "plan_params": self._plan_params,
-            "estimates": self._estimates,
-            "measures": self._measures,
-            "subplan": self._subplan,
-        }
-
-    def __copy__(self) -> QueryPlan:
-        return QueryPlan(
-            self._node_type,
-            operator=self._operator,
-            children=self._children,
-            plan_params=self._plan_params.clone(deep=False),
-            estimates=self._estimates.clone(deep=False),
-            measures=self._measures.clone(deep=False) if self._measures else None,
-            subplan=self._subplan.clone(deep=False) if self._subplan else None,
-        )
-
-    def __deepcopy__(self, memo: dict[int, object] | None = None) -> QueryPlan:
-        return QueryPlan(
-            self._node_type,
-            operator=self._operator,
-            children=[child.__deepcopy__(memo) for child in self._children],
-            plan_params=self._plan_params.clone(deep=True),
-            estimates=self._estimates.clone(deep=True),
-            measures=self._measures.clone(deep=True) if self._measures else None,
-            subplan=self._subplan.clone(deep=True) if self._subplan else None,
-        )
-
     def __len__(self) -> int:
         return self.plan_depth()
 
@@ -2014,20 +1940,6 @@ class QueryPlan:
             yield from child
         if self.subplan:
             yield from self.subplan.root
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, type(self))
-            and self._node_type == other._node_type
-            and self.base_table == other.base_table
-            and self._plan_params.index == other._plan_params.index
-            and self._children == other._children
-        )
-
-    @override
-    def __hash__(self) -> int:
-        return hash((self.node_type, self.base_table, self._plan_params.index, tuple(self._children)))
 
     @override
     def __repr__(self) -> str:

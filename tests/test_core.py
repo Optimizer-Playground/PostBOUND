@@ -8,6 +8,8 @@ import pickle
 import unittest
 from typing import override
 
+import pytest
+
 import postbound as pb
 from postbound._core import VirtualTableError, normalize, quote
 from postbound.util._errors import StateError
@@ -236,3 +238,66 @@ class IdentifierUtilitiesTests(unittest.TestCase):
     def test_normalize_lowercases_identifiers(self) -> None:
         self.assertEqual(normalize("MovieID"), "movieid")
         self.assertEqual(normalize(""), "")
+
+
+# -- regression tests --------------------------------------------------------------------------------------
+
+
+def _table_pickle_cases() -> list[pb.TableReference]:
+    return [
+        pb.TableReference("movie"),
+        pb.TableReference("movie", "m"),
+        pb.TableReference("movie", "m", schema="public"),
+        pb.TableReference("movie", "m", schema="public", catalog="imdb"),
+        pb.TableReference("Movie", "M", schema="Public", catalog="IMDB"),
+        pb.TableReference.create_virtual("sq"),
+        pb.TableReference.create_virtual("c", full_name="my_cte"),
+    ]
+
+
+@pytest.mark.parametrize("protocol", range(pickle.HIGHEST_PROTOCOL + 1))
+def test_table_reference_pickle_round_trip_restores_all_attributes(protocol: int) -> None:
+    """Regression guard for the `TableReference` pickling fix: the first `__reduce__` passed the keyword-only
+    parameters `virtual`, `schema` and `catalog` positionally (and in the wrong order), so every unpickling failed
+    with a `TypeError`.
+    """
+    tables = _table_pickle_cases()
+
+    reloaded = [pickle.loads(pickle.dumps(table, protocol=protocol)) for table in tables]
+
+    assert reloaded == tables
+    assert [(tab.full_name, tab.alias, tab.schema, tab.catalog, tab.virtual, str(tab)) for tab in reloaded] == [
+        (tab.full_name, tab.alias, tab.schema, tab.catalog, tab.virtual, str(tab)) for tab in tables
+    ]
+
+
+def test_table_reference_unpickled_in_another_session_matches_local_references(foreign_session) -> None:
+    """Regression guard for the `TableReference` pickling fix: without a `__reduce__`, pickle stored the
+    precomputed `_hash_val`. String hashes are salted per interpreter session, so references loaded by another
+    session kept a stale hash and were no longer found in sets or dicts next to equal references created there.
+    """
+    tables = _table_pickle_cases()
+
+    loaded = foreign_session.load(_table_pickle_cases)
+
+    assert loaded == tables
+    assert [hash(tab) for tab in loaded] == [hash(tab) for tab in tables]
+    assert set(loaded) == set(tables)
+
+
+def _column_pickle_cases() -> list[pb.ColumnReference]:
+    movie = pb.TableReference("movie", "m", schema="public", catalog="imdb")
+    return [pb.ColumnReference("title", movie), pb.ColumnReference("id")]
+
+
+def test_column_reference_unpickled_in_another_session_matches_local_references(foreign_session) -> None:
+    """Regression guard for the `TableReference` pickling fix: `ColumnReference.__reduce__` pickles its table,
+    so bound columns inherited the stale table hash when they were loaded by another session.
+    """
+    columns = _column_pickle_cases()
+
+    loaded = foreign_session.load(_column_pickle_cases)
+
+    assert loaded == columns
+    assert [hash(col) for col in loaded] == [hash(col) for col in columns]
+    assert set(loaded) == set(columns)

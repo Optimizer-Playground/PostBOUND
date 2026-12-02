@@ -24,13 +24,28 @@ class AtomicInt(numbers.Integral):
         self._value = value
         self._lock = threading.Lock()
 
-    def increment(self, by: int = 1) -> None:
+    @override
+    def __eq__(self, other: object) -> bool:
+        other = self._unwrap_atomic(other)
         with self._lock:
-            self._value += by
+            return self._value == other
 
-    def reset(self) -> None:
+    @override
+    def __le__(self, other: Any) -> bool:
+        other = self._unwrap_atomic(other)
         with self._lock:
-            self._value = 0
+            return self._value <= other
+
+    @override
+    def __lt__(self, other: Any) -> bool:
+        other = self._unwrap_atomic(other)
+        with self._lock:
+            return self._value < other
+
+    @override
+    def __hash__(self) -> int:
+        with self._lock:
+            return hash(self._value)
 
     def _get_value(self) -> int:
         with self._lock:
@@ -40,14 +55,15 @@ class AtomicInt(numbers.Integral):
         with self._lock:
             self._value = value
 
-    def _assert_integral(self, other: Any):
-        if not isinstance(other, numbers.Integral):
-            raise TypeError(f"Cannot add argument of type {type(other)} to object of type AtomicInt")
-
-    def _unwrap_atomic(self, other: Any):
-        return other._value if isinstance(other, AtomicInt) else other
-
     value = property(_get_value, _set_value)
+
+    def increment(self, by: int = 1) -> None:
+        with self._lock:
+            self._value += by
+
+    def reset(self) -> None:
+        with self._lock:
+            self._value = 0
 
     @override
     def __abs__(self) -> int:
@@ -73,12 +89,6 @@ class AtomicInt(numbers.Integral):
             return math.ceil(self._value)
 
     @override
-    def __eq__(self, other: object) -> bool:
-        other = self._unwrap_atomic(other)
-        with self._lock:
-            return self._value == other
-
-    @override
     def __floor__(self) -> int:
         with self._lock:
             return math.floor(self._value)
@@ -100,22 +110,10 @@ class AtomicInt(numbers.Integral):
             return ~self._value
 
     @override
-    def __le__(self, other: Any) -> bool:
-        other = self._unwrap_atomic(other)
-        with self._lock:
-            return self._value <= other
-
-    @override
     def __lshift__(self, other: Any) -> Any:
         other = self._unwrap_atomic(other)
         with self._lock:
             return self._value << other
-
-    @override
-    def __lt__(self, other: Any) -> bool:
-        other = self._unwrap_atomic(other)
-        with self._lock:
-            return self._value < other
 
     @override
     def __mod__(self, other: Any) -> Any:
@@ -248,10 +246,12 @@ class AtomicInt(numbers.Integral):
         with self._lock:
             return self._value ^ other
 
-    @override
-    def __hash__(self) -> int:
-        with self._lock:
-            return hash(self._value)
+    def _assert_integral(self, other: Any):
+        if not isinstance(other, numbers.Integral):
+            raise TypeError(f"Cannot add argument of type {type(other)} to object of type AtomicInt")
+
+    def _unwrap_atomic(self, other: Any):
+        return other._value if isinstance(other, AtomicInt) else other
 
     @override
     def __repr__(self) -> str:
@@ -294,14 +294,24 @@ class BoundedInt(numbers.Integral):
         # don't forget the first update!
         self._snap_to_min_max()
 
-    def _snap_to_min_max(self) -> None:
-        if self._allowed_min is not None and self._value < self._allowed_min:
-            self._value = self._allowed_min
-        if self._allowed_max is not None and self._value > self._allowed_max:
-            self._value = self._allowed_max
+    @override
+    def __eq__(self, other: object) -> bool:
+        other_value = self._unwrap_atomic(other)
+        return self._value == other_value
 
-    def _unwrap_atomic(self, value: Any) -> int:
-        return value._value if isinstance(value, BoundedInt) else value
+    @override
+    def __le__(self, other: Any) -> bool:
+        other_value = self._unwrap_atomic(other)
+        return self._value <= other_value
+
+    @override
+    def __lt__(self, other: Any) -> bool:
+        other_value = self._unwrap_atomic(other)
+        return self._value < other_value
+
+    @override
+    def __hash__(self) -> int:
+        return hash(self._value)
 
     def _get_value(self) -> int:
         return self._value
@@ -337,11 +347,6 @@ class BoundedInt(numbers.Integral):
         return self._value
 
     @override
-    def __eq__(self, other: object) -> bool:
-        other_value = self._unwrap_atomic(other)
-        return self._value == other_value
-
-    @override
     def __floor__(self) -> int:
         return self._value
 
@@ -359,19 +364,9 @@ class BoundedInt(numbers.Integral):
         return ~self._value
 
     @override
-    def __le__(self, other: Any) -> bool:
-        other_value = self._unwrap_atomic(other)
-        return self._value <= other_value
-
-    @override
     def __lshift__(self, other: Any) -> Any:
         other_value = self._unwrap_atomic(other)
         return self.value << other_value
-
-    @override
-    def __lt__(self, other: Any) -> bool:
-        other_value = self._unwrap_atomic(other)
-        return self._value < other_value
 
     @override
     def __mod__(self, other: Any) -> Any:
@@ -485,9 +480,14 @@ class BoundedInt(numbers.Integral):
         other_value = self._unwrap_atomic(other)
         return self._value ^ other_value
 
-    @override
-    def __hash__(self) -> int:
-        return hash(self._value)
+    def _snap_to_min_max(self) -> None:
+        if self._allowed_min is not None and self._value < self._allowed_min:
+            self._value = self._allowed_min
+        if self._allowed_max is not None and self._value > self._allowed_max:
+            self._value = self._allowed_max
+
+    def _unwrap_atomic(self, value: Any) -> int:
+        return value._value if isinstance(value, BoundedInt) else value
 
     @override
     def __repr__(self) -> str:

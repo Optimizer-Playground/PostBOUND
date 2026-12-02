@@ -6,12 +6,15 @@ Query Plans
 
 .. autoclass:: postbound.PlanParams
     :members:
+    :inherited-members:
 
 .. autoclass:: postbound.PlanEstimates
     :members:
+    :inherited-members:
 
 .. autoclass:: postbound.PlanMeasures
     :members:
+    :inherited-members:
 
 .. autoclass:: postbound.Subplan
     :members:

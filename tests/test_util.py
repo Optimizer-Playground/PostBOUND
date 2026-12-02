@@ -15,6 +15,10 @@ class MyCustomCollection(Collection):
         self.contents = contents
 
     @override
+    def __eq__(self, other: object):
+        return isinstance(other, type(self)) and self.contents == other.contents
+
+    @override
     def __len__(self) -> int:
         return len(self.contents)
 
@@ -25,7 +29,3 @@ class MyCustomCollection(Collection):
     @override
     def __contains__(self, __x: object) -> bool:
         return __x in self.contents
-
-    @override
-    def __eq__(self, other: object):
-        return isinstance(other, type(self)) and self.contents == other.contents

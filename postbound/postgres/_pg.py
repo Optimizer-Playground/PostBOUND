@@ -262,6 +262,14 @@ class PostgresDatabase(Database):
         super().__init__(system_name)
 
     @override
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, type(self)) and self.connect_string == other.connect_string
+
+    @override
+    def __hash__(self) -> int:
+        return hash(self.connect_string)
+
+    @override
     def schema(self) -> PostgresSchema:
         return self._db_schema
 
@@ -901,14 +909,6 @@ class PostgresDatabase(Database):
         if not extension_is_active:
             raise StateError(f"Extension '{extension_name}' is not active in database '{self.database_name()}'")
 
-    @override
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, type(self)) and self.connect_string == other.connect_string
-
-    @override
-    def __hash__(self) -> int:
-        return hash(self.connect_string)
-
 
 class PostgresSchema(DatabaseSchema):
     """Database schema implementation for Postgres systems.
@@ -926,6 +926,14 @@ class PostgresSchema(DatabaseSchema):
         self._table_cache = False
         self._user_tables: set[TableReference] = set()
         self._system_tables: set[TableReference] = set()
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, type(self)) and self._db == other._db
+
+    @override
+    def __hash__(self):
+        return hash(self._db)
 
     @override
     def tables(
@@ -1058,14 +1066,6 @@ class PostgresSchema(DatabaseSchema):
             table_ref = self._as_tabref(table_name, schema=schema, catalog="")
             indexed_cols.append(ColumnReference(col, table_ref))
         return indexed_cols
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, type(self)) and self._db == other._db
-
-    @override
-    def __hash__(self):
-        return hash(self._db)
 
 
 # Postgres stores its array datatypes in a more general array-type structure (anyarray).
@@ -2789,6 +2789,9 @@ class _TimeoutQueryExecutor:
             self._timeout_watchdog.close()
             self._timeout_watchdog = None
 
+    def __call__(self, query: SqlQuery | str, timeout: float, **kwargs) -> Any:
+        return self.execute_query(query, timeout, **kwargs)
+
     def _pg_fingerprint(self) -> dict:
         """Generate a pickable representation of the current Postgres connection."""
         return {
@@ -2811,9 +2814,6 @@ class _TimeoutQueryExecutor:
         with self._timeout_watchdog.cursor() as cursor:
             cursor.execute(f"SELECT pg_cancel_backend({pid});")  # type: ignore
         self._timeout_watchdog.rollback()
-
-    def __call__(self, query: SqlQuery | str, timeout: float, **kwargs) -> Any:
-        return self.execute_query(query, timeout, **kwargs)
 
 
 def _reconnect(key: str, *, pool: DatabasePool) -> PostgresDatabase:
